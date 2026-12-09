@@ -18,8 +18,10 @@ type TravelModeModalProps = {
   fromItem: TimelineItem;
   toItem: TimelineItem;
   currentMode: TravelMode;
+  initialMinutes?: number | null;
+  initialFareYen?: number | null;
   stations: Record<string, StationLookup>;
-  onSelectMode: (mode: TravelMode) => void;
+  onSelectMode: (mode: TravelMode, customMinutes?: number | null, customFareYen?: number | null) => void;
 };
 
 // 2枚目の画像の選択肢（2列グリッド）
@@ -43,11 +45,16 @@ export default function TravelModeModal({
   fromItem,
   toItem,
   currentMode,
+  initialMinutes,
+  initialFareYen,
   stations,
   onSelectMode,
 }: TravelModeModalProps) {
   const [mounted, setMounted] = useState(false);
   const [selectedMode, setSelectedMode] = useState<TravelMode>(currentMode);
+  const [customMinutes, setCustomMinutes] = useState<string>("");
+  const [customFare, setCustomFare] = useState<string>("");
+  const [isCustomMode, setIsCustomMode] = useState<boolean>(false);
 
   useEffect(() => {
     setMounted(true);
@@ -56,8 +63,21 @@ export default function TravelModeModal({
   useEffect(() => {
     if (isOpen) {
       setSelectedMode(currentMode);
+      if (initialMinutes != null) {
+        setCustomMinutes(String(initialMinutes));
+        setIsCustomMode(true);
+      } else {
+        setCustomMinutes("");
+        setIsCustomMode(false);
+      }
+      if (initialFareYen != null) {
+        setCustomFare(String(initialFareYen));
+        setIsCustomMode(true);
+      } else {
+        setCustomFare("");
+      }
     }
-  }, [isOpen, currentMode]);
+  }, [isOpen, currentMode, initialMinutes, initialFareYen]);
 
   // モーダル表示中の背景スクロール固定
   useEffect(() => {
@@ -124,9 +144,23 @@ export default function TravelModeModal({
   }
 
   function handleConfirm() {
-    onSelectMode(selectedMode);
+    const mins = customMinutes.trim() ? parseInt(customMinutes, 10) : null;
+    const fare = customFare.trim() ? parseInt(customFare, 10) : null;
+    const resolvedMins = mins !== null && !isNaN(mins) && mins >= 0 ? mins : null;
+    const resolvedFare = fare !== null && !isNaN(fare) && fare >= 0 ? fare : null;
+    onSelectMode(selectedMode, resolvedMins, resolvedFare);
     onClose();
   }
+
+  // 表示用の分・料金（手動設定値があればそれを優先）
+  const displayMinutes =
+    customMinutes.trim() && !isNaN(Number(customMinutes))
+      ? parseInt(customMinutes, 10)
+      : estimate?.minutes ?? null;
+  const displayFare =
+    customFare.trim() && !isNaN(Number(customFare))
+      ? parseInt(customFare, 10)
+      : estimate?.fareYen ?? null;
 
   return createPortal(
     <div
@@ -177,27 +211,27 @@ export default function TravelModeModal({
 
         {/* 検索結果セクション（2枚目画像仕様） */}
         <div className="mt-6 border-t border-gray-100 pt-4">
-          <h3 className="text-sm font-bold text-gray-900">検索結果</h3>
+          <h3 className="text-sm font-bold text-gray-900">検索結果・設定内容</h3>
 
           <div className="mt-3 rounded-2xl border border-gray-100 bg-gray-50/70 p-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-gray-700">おすすめルート</span>
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                最短
+                {isCustomMode ? "カスタム設定" : "最短"}
               </span>
             </div>
 
             {/* 大きな所要時間 */}
             <div className="mt-2 flex items-baseline gap-1">
               <span className="text-3xl font-extrabold text-gray-900 tracking-tight">
-                {estimate ? formatDuration(estimate.minutes) : "--分"}
+                {displayMinutes !== null ? formatDuration(displayMinutes) : "--分"}
               </span>
             </div>
 
             {/* 料金・乗換案内 */}
             <p className="mt-1 text-xs font-semibold text-gray-700">
               {selectedMode === "transit" ? "乗換目安・" : ""}約
-              {estimate ? estimate.fareYen.toLocaleString() : "0"}円
+              {displayFare !== null ? displayFare.toLocaleString() : "0"}円
               {distanceKm !== null && (
                 <span className="text-gray-500 font-normal ml-1.5">
                   (約{distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)}km)
@@ -209,6 +243,69 @@ export default function TravelModeModal({
             <p className="mt-2 text-xs text-gray-500 leading-relaxed">
               {detailNote || "路線・乗換駅・出発時刻を確認できます。"}
             </p>
+
+            {/* 時間・運賃の手動編集エリア */}
+            <div className="mt-4 pt-3 border-t border-gray-200/80">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-gray-800 flex items-center gap-1">
+                  <span>⏱️ 時間・運賃を直接入力</span>
+                  {isCustomMode && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-800">
+                      手動変更中
+                    </span>
+                  )}
+                </span>
+                {(customMinutes || customFare || isCustomMode) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomMinutes("");
+                      setCustomFare("");
+                      setIsCustomMode(false);
+                    }}
+                    className="text-[11px] text-teal font-medium hover:underline cursor-pointer"
+                  >
+                    自動計算に戻す
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-gray-600 mb-1 font-medium">所要時間</label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder={estimate ? String(estimate.minutes) : "例: 45"}
+                      value={customMinutes}
+                      onChange={(e) => {
+                        setCustomMinutes(e.target.value);
+                        setIsCustomMode(true);
+                      }}
+                      className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs font-bold text-ink focus:border-teal focus:outline-none"
+                    />
+                    <span className="absolute right-3 text-xs text-gray-400 pointer-events-none">分</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-gray-600 mb-1 font-medium">運賃・交通費</label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder={estimate ? String(estimate.fareYen) : "例: 700"}
+                      value={customFare}
+                      onChange={(e) => {
+                        setCustomFare(e.target.value);
+                        setIsCustomMode(true);
+                      }}
+                      className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs font-bold text-ink focus:border-teal focus:outline-none"
+                    />
+                    <span className="absolute right-3 text-xs text-gray-400 pointer-events-none">円</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 決定ボタン */}

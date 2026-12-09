@@ -126,7 +126,7 @@ export default function AuthForms({
 
     setSubmitting(false);
     setMessage("登録が完了しました！");
-    router.replace("/");
+    window.location.href = "/";
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -160,7 +160,7 @@ export default function AuthForms({
       return;
     }
 
-    router.replace("/");
+    window.location.href = "/";
   }
 
   async function handleGoogleLogin() {

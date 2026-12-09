@@ -14,18 +14,77 @@ import {
   avatarPathFromUrl,
   resolveAvatar,
 } from "@/lib/avatar";
+import type { TripInfo } from "@/lib/trip-utils";
+import {
+  loadAiPrivacySettings,
+  saveAiPrivacySettings,
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  type AiPrivacySettings,
+} from "@/lib/ai-privacy";
 import Avatar from "./Avatar";
 import AvatarCropper from "./AvatarCropper";
 
 export default function SettingsTab({
+  trip,
   onProfileSaved,
+  onTripUpdated,
 }: {
+  trip?: TripInfo | null;
   /** 名前・アイコンを保存した後に呼ばれる(旅行画面のメンバー表示を最新にするため) */
   onProfileSaved?: () => void | Promise<void>;
+  /** 旅行情報(タイトル等)を更新した後に呼ばれる */
+  onTripUpdated?: () => void | Promise<void>;
 }) {
   const supabase = createClient();
   const router = useRouter();
   const { userId, email, isAnonymous, ready } = useSupabaseUser();
+
+  // 旅行タイトル編集
+  const [tripTitleInput, setTripTitleInput] = useState(trip?.title ?? "");
+  const [savingTripTitle, setSavingTripTitle] = useState(false);
+  const [tripTitleMsg, setTripTitleMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (trip?.title) setTripTitleInput(trip.title);
+  }, [trip?.title]);
+
+  // AIプライバシー設定
+  const [aiPrivacy, setAiPrivacy] = useState<AiPrivacySettings>(() =>
+    trip ? loadAiPrivacySettings(trip.id) : DEFAULT_AI_PRIVACY_SETTINGS
+  );
+  const [privacySavedMsg, setPrivacySavedMsg] = useState(false);
+
+  useEffect(() => {
+    if (trip?.id) {
+      setAiPrivacy(loadAiPrivacySettings(trip.id));
+    }
+  }, [trip?.id]);
+
+  function handleTogglePrivacy(key: keyof AiPrivacySettings) {
+    if (!trip) return;
+    const updated = { ...aiPrivacy, [key]: !aiPrivacy[key] };
+    setAiPrivacy(updated);
+    saveAiPrivacySettings(trip.id, updated);
+    setPrivacySavedMsg(true);
+    setTimeout(() => setPrivacySavedMsg(false), 2000);
+  }
+
+  async function handleSaveTripTitleSettings(e: React.FormEvent) {
+    e.preventDefault();
+    if (!trip || !tripTitleInput.trim()) return;
+    setSavingTripTitle(true);
+    setTripTitleMsg(null);
+    const newTitle = tripTitleInput.trim();
+    const { error: err } = await supabase.from("trips").update({ title: newTitle }).eq("id", trip.id);
+    setSavingTripTitle(false);
+    if (!err) {
+      setTripTitleMsg({ type: "ok", text: "旅行タイトルを変更しました。" });
+      onTripUpdated?.();
+      setTimeout(() => setTripTitleMsg(null), 3000);
+    } else {
+      setTripTitleMsg({ type: "error", text: "保存できませんでした: " + err.message });
+    }
+  }
 
   const [displayName, setDisplayName] = useState("");
   const [loadingProfile, setLoadingProfile] = useState(true);
@@ -250,6 +309,106 @@ export default function SettingsTab({
 
   return (
     <div className="max-w-sm space-y-8">
+      {/* 旅行タイトルの変更 */}
+      {trip && (
+        <div className="border-b border-paper-line pb-8">
+          <h3 className="font-display text-lg text-ink">旅行タイトル</h3>
+          <p className="mt-1 text-sm text-ink-text/60">
+            グループ全員に表示される旅行の名前です。
+          </p>
+          <form onSubmit={handleSaveTripTitleSettings} className="mt-3 flex gap-2">
+            <input
+              value={tripTitleInput}
+              onChange={(e) => setTripTitleInput(e.target.value)}
+              placeholder="旅行タイトル"
+              className="flex-1 rounded-xl border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={savingTripTitle || !tripTitleInput.trim() || tripTitleInput === trip.title}
+              className="rounded-xl bg-teal px-4 py-2 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40 cursor-pointer active:scale-95"
+            >
+              {savingTripTitle ? "保存中…" : "変更"}
+            </button>
+          </form>
+          {tripTitleMsg && (
+            <p
+              className={`mt-2 text-xs font-medium ${
+                tripTitleMsg.type === "ok" ? "text-teal" : "text-red-600"
+              }`}
+            >
+              {tripTitleMsg.text}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* AIプライバシー・セキュリティ設定 */}
+      {trip && (
+        <div className="border-b border-paper-line pb-8">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-lg text-ink flex items-center gap-1.5">
+              <span>🛡️ AIプライバシー・セキュリティ</span>
+            </h3>
+            {privacySavedMsg && (
+              <span className="text-xs text-teal font-bold animate-in fade-in">
+                ✓ 保存しました
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs sm:text-sm text-ink-text/60 leading-relaxed">
+            AIチャット（Gemini）に相談する際、外部AIに送信する旅行情報の範囲をご自身でコントロールできます。
+          </p>
+
+          <div className="mt-4 space-y-3 rounded-2xl border border-paper-line bg-white/70 p-4">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiPrivacy.shareTimeline}
+                onChange={() => handleTogglePrivacy("shareTimeline")}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-ink">タイムラインの予定を含める</span>
+                <p className="text-ink-text/60 mt-0.5">
+                  登録済みのスポット名や訪問時間をAIに共有し、現在の計画に合わせた提案を受けます。
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer border-t border-paper-line/50 pt-3">
+              <input
+                type="checkbox"
+                checked={aiPrivacy.shareChat}
+                onChange={() => handleTogglePrivacy("shareChat")}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-ink">直近のチャット会話ログを含める</span>
+                <p className="text-ink-text/60 mt-0.5">
+                  直近のグループ会話の文脈（「お腹空いた」「疲れた」等）を汲み取った回答を受けます。
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer border-t border-paper-line/50 pt-3">
+              <input
+                type="checkbox"
+                checked={aiPrivacy.maskNotes}
+                onChange={() => handleTogglePrivacy("maskNotes")}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-ink">予定のメモ欄（個人情報）を秘匿する</span>
+                <p className="text-ink-text/60 mt-0.5">
+                  持ち物や個人的なメモなど、自由記述欄をAIに送信せず非公開にします。
+                </p>
+              </div>
+            </label>
+          </div>
+        </div>
+      )}
+
       <div>
         <h3 className="font-display text-lg text-ink">表示名</h3>
         <p className="mt-1 text-sm text-ink-text/60">
