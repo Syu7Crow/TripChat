@@ -51,7 +51,7 @@ export default function AccountScreen() {
             <p className="mb-4 text-xs sm:text-sm text-ink-text/60">
               ゲスト利用中の旅行データはそのまま引き継ぎ、ユーザーIDまたはGoogleでアカウントを登録できます。
             </p>
-            <AuthForms redirectPath="/account" />
+            <AuthForms redirectPath="/" />
           </>
         )}
       </section>

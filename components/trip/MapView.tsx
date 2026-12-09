@@ -215,14 +215,19 @@ function SearchControlPanel({
         north: b.getNorth(),
         east: b.getEast(),
       };
-      const places = await searchNearbyPlaces(bounds, cat);
-      onResults(places);
-      if (places.length === 0) {
+      const res = await searchNearbyPlaces(bounds, cat);
+      if (res.error) {
+        onResults([]);
+        setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
+        return;
+      }
+      onResults(res.places);
+      if (res.places.length === 0) {
         setSearchNotice("この範囲に該当するスポットは見つかりませんでした");
       }
     } catch {
       onResults([]);
-      setSearchNotice("スポットの検索中にエラーが発生しました");
+      setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
     } finally {
       setSearching(false);
     }
@@ -245,14 +250,19 @@ function SearchControlPanel({
         north: b.getNorth(),
         east: b.getEast(),
       };
-      const places = await searchPlacesByKeyword(bounds, keyword.trim());
-      onResults(places);
-      if (places.length === 0) {
+      const res = await searchPlacesByKeyword(bounds, keyword.trim());
+      if (res.error) {
+        onResults([]);
+        setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
+        return;
+      }
+      onResults(res.places);
+      if (res.places.length === 0) {
         setSearchNotice(`「${keyword}」は見つかりませんでした`);
       }
     } catch {
       onResults([]);
-      setSearchNotice("検索中にエラーが発生しました");
+      setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
     } finally {
       setSearching(false);
     }

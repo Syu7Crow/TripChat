@@ -60,7 +60,7 @@ export default function LoginScreen() {
       <section className="flex-1 flex flex-col justify-center px-4 py-6 sm:py-8">
         <div className="mx-auto w-full max-w-md rounded-3xl border border-paper-line/80 bg-white p-5 sm:p-7 shadow-sm">
           <AuthForms
-            redirectPath="/login"
+            redirectPath="/"
             onGuestLogin={handleGuest}
             isGuestLoading={startingGuest}
           />

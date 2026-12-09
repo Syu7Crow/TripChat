@@ -22,6 +22,7 @@ export type TimelineItem = {
   end_time: string | null;
   title: string;
   note: string | null;
+  spot_id: string | null;
   lat: number | null;
   lng: number | null;
   travel_mode: TravelMode | null;
@@ -31,7 +32,66 @@ export type TimelineItem = {
 
 /** timeline_items を読むときの列(列を足したらここだけ直せばよい) */
 export const TIMELINE_ITEM_COLUMNS =
-  "id, trip_id, day_number, position, start_time, end_time, title, note, lat, lng, travel_mode, location_text";
+  "id, trip_id, day_number, position, start_time, end_time, title, note, spot_id, lat, lng, travel_mode, location_text";
+
+export type SpotStatus = "candidate" | "adopted" | "rejected";
+
+export type SpotCategory =
+  | "sightseeing"
+  | "food"
+  | "lodging"
+  | "other";
+
+export type SpotPreference = "must" | "want" | "either";
+
+export type Spot = {
+  id: string;
+  trip_id: string;
+  title: string;
+  url: string | null;
+  memo: string | null;
+  category: SpotCategory | null;
+  lat: number | null;
+  lng: number | null;
+  status: SpotStatus;
+  added_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SpotPreferenceRecord = {
+  spot_id: string;
+  user_id: string;
+  preference: SpotPreference;
+  updated_at: string;
+};
+
+export type SpotPoll = {
+  id: string;
+  trip_id: string;
+  status: "active" | "closed";
+  started_by: string;
+  started_at: string;
+  ended_at: string | null;
+};
+
+export type SpotPollMember = {
+  poll_id: string;
+  user_id: string;
+};
+
+export type SpotPollVote = {
+  poll_id: string;
+  spot_id: string;
+  user_id: string;
+  created_at: string;
+};
+
+export type SpotPollSubmission = {
+  poll_id: string;
+  user_id: string;
+  submitted_at: string;
+};
 
 export type TripInfo = {
   id: string;

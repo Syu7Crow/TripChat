@@ -99,12 +99,14 @@ function TravelSegmentCard({
   toTitle,
   mode,
   estimate,
+  isCustom = false,
   onClickChange,
 }: {
   fromTitle: string;
   toTitle: string;
   mode: TravelMode;
   estimate: TravelEstimate | null;
+  isCustom?: boolean;
   onClickChange: () => void;
 }) {
   return (
@@ -129,8 +131,18 @@ function TravelSegmentCard({
           <p className="text-xs text-ink-text/65 font-medium">
             {getModeLabel(mode)}・約{estimate ? estimate.fareYen.toLocaleString() : "0"}円
           </p>
-          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-            {estimate?.basis.includes("実データ") || estimate?.basis.includes("駅") ? "実データ" : "推計"}
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold border ${
+              isCustom
+                ? "bg-amber-50 border-amber-200 text-amber-800"
+                : "bg-emerald-50 border-emerald-200 text-emerald-700"
+            }`}
+          >
+            {isCustom
+              ? "手動設定"
+              : estimate?.basis.includes("実データ") || estimate?.basis.includes("駅")
+              ? "実データ"
+              : "推計"}
           </span>
         </div>
       </div>
@@ -190,6 +202,67 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   // 自分がもうメンバーではない(作成者にBANされた等)と分かったとき true
   const [removed, setRemoved] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
+
+  // 移動手段の手動設定（所要時間・運賃）
+  const [travelOverrides, setTravelOverrides] = useState<
+    Record<string, { minutes: number; fareYen: number }>
+  >({});
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`tripchat:travel_overrides:${tripId}`);
+      if (saved) {
+        setTravelOverrides(JSON.parse(saved));
+      }
+    } catch {}
+  }, [tripId]);
+
+  function saveTravelOverride(itemId: string, minutes: number | null, fareYen: number | null) {
+    setTravelOverrides((prev) => {
+      const next = { ...prev };
+      if (minutes === null && fareYen === null) {
+        delete next[itemId];
+      } else {
+        next[itemId] = {
+          minutes: minutes ?? 0,
+          fareYen: fareYen ?? 0,
+        };
+      }
+      try {
+        localStorage.setItem(`tripchat:travel_overrides:${tripId}`, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }
+
+  // 旅行タイトルの編集モーダル
+  const [isEditTitleOpen, setIsEditTitleOpen] = useState(false);
+  const [editingTripTitle, setEditingTripTitle] = useState("");
+  const [savingTripTitle, setSavingTripTitle] = useState(false);
+
+  function openEditTitle() {
+    if (trip) {
+      setEditingTripTitle(trip.title);
+      setIsEditTitleOpen(true);
+    }
+  }
+
+  async function handleSaveTripTitle() {
+    if (!trip || !editingTripTitle.trim()) return;
+    setSavingTripTitle(true);
+    const newTitle = editingTripTitle.trim();
+    const { error: titleError } = await supabase
+      .from("trips")
+      .update({ title: newTitle })
+      .eq("id", trip.id);
+    setSavingTripTitle(false);
+    if (!titleError) {
+      setTrip((prev) => (prev ? { ...prev, title: newTitle } : prev));
+      setIsEditTitleOpen(false);
+    } else {
+      alert("タイトルの保存に失敗しました: " + titleError.message);
+    }
+  }
 
   // 非同期の処理や購読の中から「今の値」を読むための参照
   const userIdRef = useRef<string | null>(null);
@@ -639,7 +712,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
       </main>
     );
   }
-
+    
   const theme = resolveTheme(trip);
 
   const TAB_ICONS: Record<
@@ -793,12 +866,16 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               <span className="hidden sm:inline">ホーム</span>
             </Link>
             <span className="opacity-30 text-xs">/</span>
-            <h1
-              className="font-display text-base sm:text-lg font-bold truncate"
+            <button
+              type="button"
+              onClick={openEditTitle}
+              className="font-display text-base sm:text-lg font-bold truncate flex items-center gap-1.5 transition hover:opacity-80 cursor-pointer text-left group"
               style={{ color: theme.title }}
+              title="クリックして旅行タイトルを変更"
             >
-              {trip.title}
-            </h1>
+              <span className="truncate">{trip.title}</span>
+              <span className="text-xs opacity-60 group-hover:opacity-100 shrink-0">✏️</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -973,7 +1050,11 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               />
             </div>
             <div className="border-t border-paper-line pt-8">
-              <SettingsTab onProfileSaved={loadMembers} />
+              <SettingsTab
+                trip={trip}
+                onProfileSaved={loadMembers}
+                onTripUpdated={loadAll}
+              />
             </div>
           </div>
         )}
@@ -1059,6 +1140,16 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                     }
                   }
 
+                  const override = travelOverrides[item.id];
+                  const displayEstimate: TravelEstimate | null = override
+                    ? {
+                        minutes: override.minutes,
+                        fareYen: override.fareYen,
+                        distanceKm: estimate?.distanceKm ?? distanceKm ?? 0,
+                        basis: "手動設定",
+                      }
+                    : estimate;
+
                   const isSelected = selectedSpotId === item.id;
 
                   return (
@@ -1069,7 +1160,8 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                           fromTitle={prev!.title}
                           toTitle={item.title}
                           mode={mode}
-                          estimate={estimate}
+                          estimate={displayEstimate}
+                          isCustom={!!override}
                           onClickChange={() =>
                             setSelectedTravelSegment({
                               fromItem: prev!,
@@ -1266,9 +1358,16 @@ export default function TripScreen({ tripId }: { tripId: string }) {
           fromItem={selectedTravelSegment.fromItem}
           toItem={selectedTravelSegment.toItem}
           currentMode={selectedTravelSegment.currentMode}
+          initialMinutes={travelOverrides[selectedTravelSegment.toItem.id]?.minutes ?? null}
+          initialFareYen={travelOverrides[selectedTravelSegment.toItem.id]?.fareYen ?? null}
           stations={stations}
-          onSelectMode={async (mode) => {
+          onSelectMode={async (mode, customMinutes, customFareYen) => {
             await changeTravelMode(selectedTravelSegment.toItem, mode);
+            saveTravelOverride(
+              selectedTravelSegment.toItem.id,
+              customMinutes ?? null,
+              customFareYen ?? null
+            );
           }}
         />
       )}
@@ -1320,6 +1419,45 @@ export default function TripScreen({ tripId }: { tripId: string }) {
             >
               閉じる
             </button>
+          </div>
+        </div>
+      )}
+      {/* 旅行タイトルの編集モーダル */}
+      {isEditTitleOpen && trip && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 backdrop-blur-xs p-4"
+        >
+          <div className="fixed inset-0" onClick={() => setIsEditTitleOpen(false)} />
+          <div className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl z-10 animate-in fade-in text-ink">
+            <h3 className="text-base font-bold text-gray-900 mb-1">旅行タイトルの変更</h3>
+            <p className="text-xs text-gray-500 mb-4">旅行グループ全員の画面に反映されます。</p>
+            <input
+              type="text"
+              value={editingTripTitle}
+              onChange={(e) => setEditingTripTitle(e.target.value)}
+              placeholder="例: 東京観光旅行"
+              className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-semibold text-ink focus:border-teal focus:outline-none"
+              autoFocus
+            />
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditTitleOpen(false)}
+                className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                キャンセル
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveTripTitle}
+                disabled={!editingTripTitle.trim() || savingTripTitle}
+                className="rounded-lg bg-teal px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                {savingTripTitle ? "保存中…" : "保存"}
+              </button>
+            </div>
           </div>
         </div>
       )}

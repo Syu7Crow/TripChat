@@ -29,6 +29,11 @@ export type SearchBounds = {
   east: number;
 };
 
+export type SearchPlacesResult = {
+  places: DiscoveredPlace[];
+  error?: string;
+};
+
 export const PRESET_CATEGORIES: Array<{
   id: PlaceCategory;
   label: string;
@@ -68,7 +73,7 @@ export function getCategoryLabel(cat: string): { label: string; icon: string } {
 export async function searchNearbyPlaces(
   bounds: SearchBounds,
   category: PlaceCategory = "all"
-): Promise<DiscoveredPlace[]> {
+): Promise<SearchPlacesResult> {
   try {
     const res = await fetch("/api/places", {
       method: "POST",
@@ -78,14 +83,17 @@ export async function searchNearbyPlaces(
 
     if (!res.ok) {
       console.warn("Places API error status:", res.status);
-      return [];
+      return { places: [], error: `HTTP_${res.status}` };
     }
 
-    const data = (await res.json()) as { places?: DiscoveredPlace[] };
-    return data.places ?? [];
+    const data = (await res.json()) as { places?: DiscoveredPlace[]; error?: string };
+    if (data.error) {
+      return { places: data.places ?? [], error: data.error };
+    }
+    return { places: data.places ?? [] };
   } catch (err) {
     console.error("searchNearbyPlaces error:", err);
-    return [];
+    return { places: [], error: "NETWORK_ERROR" };
   }
 }
 
@@ -95,9 +103,9 @@ export async function searchNearbyPlaces(
 export async function searchPlacesByKeyword(
   bounds: SearchBounds,
   keyword: string
-): Promise<DiscoveredPlace[]> {
+): Promise<SearchPlacesResult> {
   const clean = keyword.trim();
-  if (!clean) return [];
+  if (!clean) return { places: [] };
 
   try {
     const res = await fetch("/api/places", {
@@ -108,13 +116,16 @@ export async function searchPlacesByKeyword(
 
     if (!res.ok) {
       console.warn("Places keyword API error status:", res.status);
-      return [];
+      return { places: [], error: `HTTP_${res.status}` };
     }
 
-    const data = (await res.json()) as { places?: DiscoveredPlace[] };
-    return data.places ?? [];
+    const data = (await res.json()) as { places?: DiscoveredPlace[]; error?: string };
+    if (data.error) {
+      return { places: data.places ?? [], error: data.error };
+    }
+    return { places: data.places ?? [] };
   } catch (err) {
     console.error("searchPlacesByKeyword error:", err);
-    return [];
+    return { places: [], error: "NETWORK_ERROR" };
   }
 }

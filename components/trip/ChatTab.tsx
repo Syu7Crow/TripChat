@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
 import { geocodeAddress } from "@/lib/geocode";
 import type { TimelineItem, TripInfo } from "@/lib/trip-utils";
+import { loadAiPrivacySettings } from "@/lib/ai-privacy";
 import Avatar from "./Avatar";
 import { sanitizeSuggestedItems, type AiPayload, type AiSuggestedItem } from "@/lib/ai-chat";
 
@@ -145,6 +146,11 @@ export default function ChatTab({
   // AIの呼び出しやタイムライン反映に失敗したときの理由。retryQuery があれば「もう一度」で再試行できる
   const [aiError, setAiError] = useState<{ message: string; retryQuery?: string } | null>(null);
 
+  // メッセージ編集・削除
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadMessages = useCallback(async () => {
@@ -176,12 +182,64 @@ export default function ChatTab({
           setMessages((prev) => (prev.some((m) => m.id === row.id) ? prev : [...prev, row]));
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "trip_messages", filter: `trip_id=eq.${tripId}` },
+        (payload) => {
+          const row = payload.new as Message;
+          setMessages((prev) => prev.map((m) => (m.id === row.id ? row : m)));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "trip_messages", filter: `trip_id=eq.${tripId}` },
+        (payload) => {
+          const oldRow = payload.old as { id?: string };
+          if (oldRow?.id) {
+            setMessages((prev) => prev.filter((m) => m.id !== oldRow.id));
+          }
+        }
+      )
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
+
+  async function handleDeleteMessage(messageId: string) {
+    if (!confirm("このメッセージを削除しますか？")) return;
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+    const { error } = await supabase.from("trip_messages").delete().eq("id", messageId);
+    if (error) {
+      alert("メッセージを削除できませんでした: " + error.message);
+      loadMessages();
+    }
+  }
+
+  function handleStartEdit(messageId: string, currentText: string) {
+    setEditingMessageId(messageId);
+    setEditingText(currentText);
+  }
+
+  async function handleSaveEdit(messageId: string) {
+    const trimmed = editingText.trim();
+    if (!trimmed) return;
+    setSavingEdit(true);
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, body: trimmed } : m))
+    );
+    setEditingMessageId(null);
+    const { error } = await supabase
+      .from("trip_messages")
+      .update({ body: trimmed })
+      .eq("id", messageId);
+    setSavingEdit(false);
+    if (error) {
+      alert("メッセージの更新に失敗しました: " + error.message);
+      loadMessages();
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -196,14 +254,29 @@ export default function ChatTab({
     setAiThinking(true);
     setAiError(null);
     try {
-      // 直近のチャット履歴を整形
-      const recentChat = messages.slice(-6).map((m) => {
-        const ai = parseAiMessage(m.body);
-        if (ai) {
-          return { sender: "Tripchat AI", body: ai.message };
-        }
-        return { sender: memberName(m.user_id), body: m.body };
-      });
+      const privacy = loadAiPrivacySettings(tripId);
+
+      // 直近のチャット履歴を整形（プライバシー設定に応じて送信）
+      const recentChat = privacy.shareChat
+        ? messages.slice(-6).map((m) => {
+            const ai = parseAiMessage(m.body);
+            if (ai) {
+              return { sender: "Tripchat AI", body: ai.message };
+            }
+            return { sender: memberName(m.user_id), body: m.body };
+          })
+        : [];
+
+      // タイムライン予定（プライバシー設定に応じて送信 & メモ秘匿）
+      const timelineItemsToSend = privacy.shareTimeline
+        ? timelineItems.map((item) => ({
+            day_number: item.day_number,
+            title: item.title,
+            start_time: item.start_time,
+            end_time: item.end_time,
+            note: privacy.maskNotes ? undefined : item.note,
+          }))
+        : [];
 
       let res: Response;
       try {
@@ -215,15 +288,9 @@ export default function ChatTab({
             userMessage: userQuery,
             tripContext: {
               title: trip?.title,
-              start_date: trip?.start_date,
-              end_date: trip?.end_date,
-              timelineItems: timelineItems.map((item) => ({
-                day_number: item.day_number,
-                title: item.title,
-                start_time: item.start_time,
-                end_time: item.end_time,
-                note: item.note,
-              })),
+              start_date: privacy.shareDates ? trip?.start_date : undefined,
+              end_date: privacy.shareDates ? trip?.end_date : undefined,
+              timelineItems: timelineItemsToSend,
               recentMessages: recentChat,
             },
           }),
@@ -417,17 +484,26 @@ export default function ChatTab({
                   {/* 提案された予定リストとタイムライン反映ボタン */}
                   {aiPayload.suggestedItems && aiPayload.suggestedItems.length > 0 && (
                     <div className="mt-3 rounded-xl border border-teal/20 bg-white/90 p-2.5 sm:p-3">
-                      <p className="text-xs font-semibold text-teal-dark">📅 提案されたスケジュール案</p>
-                      <ul className="mt-2 space-y-1.5 text-xs">
+                      <p className="text-xs font-semibold text-teal-dark">📅 提案されたスケジュール案（詳細）</p>
+                      <ul className="mt-2 space-y-2 text-xs">
                         {aiPayload.suggestedItems.map((item, idx) => (
-                          <li key={idx} className="flex items-start gap-1.5 sm:gap-2 text-ink-text">
-                            <span className="shrink-0 rounded bg-teal/10 px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-teal font-medium">
-                              {item.day_number}日目 {item.start_time ? item.start_time.slice(0, 5) : ""}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <span className="font-medium break-words">{item.title}</span>
-                              {item.note && <span className="ml-1 text-ink-text/60">({item.note})</span>}
+                          <li
+                            key={idx}
+                            className="rounded-lg bg-teal/5 border border-teal/15 p-2 sm:p-2.5 text-ink-text"
+                          >
+                            <div className="flex items-center gap-1.5 font-medium">
+                              <span className="shrink-0 rounded bg-teal/15 px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-teal font-bold">
+                                {item.day_number}日目 {item.start_time ? item.start_time.slice(0, 5) : ""}
+                              </span>
+                              <span className="font-bold text-xs sm:text-sm text-ink break-words">
+                                {item.title}
+                              </span>
                             </div>
+                            {item.note && (
+                              <p className="mt-1.5 text-[11px] text-ink-text/80 leading-relaxed bg-white/80 rounded p-1.5 border border-teal/10">
+                                💡 {item.note}
+                              </p>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -459,8 +535,15 @@ export default function ChatTab({
 
           // 通常のユーザーメッセージ
           const sender = members.find((member) => member.user_id === m.user_id);
+          const isEditing = editingMessageId === m.id;
+
           return (
-            <div key={m.id} className={`flex items-end gap-1.5 sm:gap-2 ${mine ? "justify-end" : "justify-start"}`}>
+            <div
+              key={m.id}
+              className={`group flex items-end gap-1.5 sm:gap-2 ${
+                mine ? "justify-end" : "justify-start"
+              }`}
+            >
               {!mine && (
                 <div className="shrink-0 mb-1">
                   <Avatar
@@ -472,13 +555,70 @@ export default function ChatTab({
                   />
                 </div>
               )}
+
+              {/* 自分のメッセージの編集・削除ボタン（ホバーまたはタップで表示） */}
+              {mine && !isEditing && (
+                <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 text-xs mb-1">
+                  <button
+                    type="button"
+                    onClick={() => handleStartEdit(m.id, m.body)}
+                    className="p-1 rounded hover:bg-gray-200 text-gray-500 hover:text-teal cursor-pointer"
+                    title="メッセージを編集"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteMessage(m.id)}
+                    className="p-1 rounded hover:bg-gray-200 text-gray-500 hover:text-red-600 cursor-pointer"
+                    title="メッセージを削除"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              )}
+
               <div
                 className={`max-w-[82%] sm:max-w-[75%] rounded-2xl px-3 sm:px-3.5 py-2 sm:py-2.5 text-xs sm:text-sm ${
                   mine ? "bg-teal text-white" : "bg-paper-line/40 text-ink-text"
                 }`}
               >
-                {!mine && <p className="mb-0.5 text-[11px] font-medium text-teal">{memberName(m.user_id)}</p>}
-                <p className="whitespace-pre-wrap leading-relaxed break-words">{m.body}</p>
+                {!mine && (
+                  <p className="mb-0.5 text-[11px] font-medium text-teal">
+                    {memberName(m.user_id)}
+                  </p>
+                )}
+
+                {isEditing ? (
+                  <div className="flex flex-col gap-2 min-w-[200px] text-ink">
+                    <textarea
+                      value={editingText}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      className="w-full rounded-xl border border-teal-300 bg-white p-2 text-xs text-ink focus:outline-teal resize-none"
+                      rows={2}
+                      autoFocus
+                    />
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingMessageId(null)}
+                        className="rounded px-2.5 py-1 text-[11px] text-white/80 hover:text-white cursor-pointer"
+                      >
+                        キャンセル
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEdit(m.id)}
+                        disabled={savingEdit || !editingText.trim()}
+                        className="rounded bg-white px-3 py-1 text-[11px] font-bold text-teal shadow-xs hover:bg-white/90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingEdit ? "保存中…" : "保存"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap leading-relaxed break-words">{m.body}</p>
+                )}
               </div>
             </div>
           );
