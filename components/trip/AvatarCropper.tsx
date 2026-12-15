@@ -177,9 +177,9 @@ export default function AvatarCropper({
       aria-label="アイコンの写真を切り抜く"
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-4 py-6"
     >
-      <div className="w-full max-w-sm rounded-3xl bg-ink p-5 text-paper shadow-xl">
+      <div className="w-full max-w-sm rounded-3xl bg-bar p-5 text-on-bar shadow-xl">
         <p className="text-center font-display text-lg">アイコンの範囲を選ぶ</p>
-        <p className="mt-1 text-center text-xs text-paper/60">
+        <p className="mt-1 text-center text-xs text-on-bar/60">
           ドラッグで位置を合わせ、ピンチやスライダーで大きさを変えます
         </p>
 
@@ -224,7 +224,7 @@ export default function AvatarCropper({
           {/* 丸い枠。外側の大きな影が「アイコンとして表示されない部分」を暗くする */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute rounded-full border-2 border-white/90"
+            className="pointer-events-none absolute rounded-full border-2 border-on-solid/90"
             style={{
               width: CROP_DIAMETER,
               height: CROP_DIAMETER,
@@ -236,7 +236,7 @@ export default function AvatarCropper({
         </div>
 
         <div className="mt-4 flex items-center gap-3">
-          <span aria-hidden="true" className="text-xs text-paper/60">
+          <span aria-hidden="true" className="text-xs text-on-bar/60">
             小
           </span>
           <input
@@ -250,7 +250,7 @@ export default function AvatarCropper({
             aria-label="拡大率"
             className="h-2 flex-1 cursor-pointer accent-amber"
           />
-          <span aria-hidden="true" className="text-xs text-paper/60">
+          <span aria-hidden="true" className="text-xs text-on-bar/60">
             大
           </span>
         </div>
@@ -266,7 +266,7 @@ export default function AvatarCropper({
             type="button"
             onClick={onCancel}
             disabled={working}
-            className="rounded-lg border border-paper/30 px-4 py-2 text-sm text-paper/80 hover:bg-paper/10 disabled:opacity-50"
+            className="rounded-lg border border-on-bar/30 px-4 py-2 text-sm text-on-bar/80 hover:bg-on-bar/10 disabled:opacity-50"
           >
             キャンセル
           </button>
@@ -274,7 +274,7 @@ export default function AvatarCropper({
             type="button"
             onClick={handleConfirm}
             disabled={!natural || working}
-            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"
+            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-on-amber disabled:opacity-50"
           >
             {working ? "保存中…" : "決定"}
           </button>

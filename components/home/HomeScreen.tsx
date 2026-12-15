@@ -215,7 +215,7 @@ export default function HomeScreen() {
                       <button
                         type="submit"
                         disabled={creating || !newTitle.trim()}
-                        className="flex-1 sm:flex-none rounded-lg bg-amber px-5 py-2.5 text-sm font-medium text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95 text-center"
+                        className="flex-1 sm:flex-none rounded-lg bg-amber px-5 py-2.5 text-sm font-medium text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95 text-center"
                       >
                         {creating ? "作成中…" : "旅をはじめる"}
                       </button>
@@ -234,19 +234,19 @@ export default function HomeScreen() {
 
   return (
     <main className="min-h-screen bg-paper pb-12">
-      <section className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-ink px-5 py-8 sm:px-8 sm:py-12 md:px-12 md:py-16 text-paper shadow-xs">
+      <section className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-bar px-5 py-8 sm:px-8 sm:py-12 md:px-12 md:py-16 text-on-bar shadow-xs">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="font-display text-3xl sm:text-4xl md:text-6xl text-amber">
               Tripchat
             </h1>
-            <p className="mt-2 sm:mt-3 max-w-md text-sm sm:text-base text-paper/80">
-              旅行の計画をこれひとつで完結する旅のしおり。
+            <p className="mt-2 sm:mt-3 max-w-md text-sm sm:text-base text-on-bar/85">
+              みんなの「行きたい」を、納得できる旅行計画に。
             </p>
           </div>
           <Link
             href="/account"
-            className="shrink-0 rounded-lg border border-paper/30 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm text-paper/80 transition hover:bg-paper/10 active:scale-95"
+            className="shrink-0 rounded-lg border border-on-bar/30 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm text-on-bar/80 transition hover:bg-on-bar/10 active:scale-95"
           >
             アカウント
           </Link>
@@ -276,7 +276,7 @@ export default function HomeScreen() {
                   aria-selected={viewMode === mode}
                   onClick={() => changeViewMode(mode)}
                   className={`min-h-[36px] rounded-[10px] px-3 font-semibold transition cursor-pointer active:scale-95 ${
-                    viewMode === mode ? "bg-ink text-paper shadow-xs" : "text-ink-text/70"
+                    viewMode === mode ? "bg-bar text-on-bar shadow-xs" : "text-ink-text/70"
                   }`}
                 >
                   {label}
@@ -348,7 +348,7 @@ export default function HomeScreen() {
             <button
               type="submit"
               disabled={joining || !joinCode.trim()}
-              className="mt-3 w-full rounded-lg bg-teal px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
+              className="mt-3 w-full rounded-lg bg-teal px-4 py-2.5 text-sm font-medium text-on-teal transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
             >
               {joining ? "確認中…" : "参加する"}
             </button>

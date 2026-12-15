@@ -127,7 +127,7 @@ export default function TripDateEditor({
           type="button"
           onClick={handleSave}
           disabled={!dirty || saving}
-          className="min-h-[44px] rounded-xl bg-amber px-5 py-2 text-sm font-bold text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
+          className="min-h-[44px] rounded-xl bg-amber px-5 py-2 text-sm font-bold text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
         >
           {saving ? "保存中…" : "日程を保存"}
         </button>

@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useMounted } from "@/lib/useMounted";
 import { createClient } from "@/lib/supabase/client";
 import type { LatLng } from "@/lib/geocode";
 import { TIMELINE_ITEM_COLUMNS, type TimelineItem } from "@/lib/trip-utils";
-import LocationPicker, { resolveLocation, type LocationValue, EMPTY_LOCATION } from "./LocationPicker";
+import LocationPicker, { resolveLocation, type LocationValue } from "./LocationPicker";
 
 type EditTimelineModalProps = {
   item: TimelineItem | null;
@@ -17,29 +18,35 @@ type EditTimelineModalProps = {
   near?: LatLng | null;
 };
 
-export default function EditTimelineModal({
+function EditTimelineModalInner({
   item,
   dayNumbers,
   isOpen,
   onClose,
   onSave,
   near,
-}: EditTimelineModalProps) {
+}: EditTimelineModalProps & { item: TimelineItem }) {
   const supabase = createClient();
-  const [mounted, setMounted] = useState(false);
 
-  const [title, setTitle] = useState("");
-  const [dayNumber, setDayNumber] = useState(1);
-  const [startTime, setStartTime] = useState("");
-  const [endTime, setEndTime] = useState("");
-  const [location, setLocationState] = useState<LocationValue>(EMPTY_LOCATION);
+  const [title, setTitle] = useState(item.title);
+  const [dayNumber, setDayNumber] = useState(item.day_number);
+  const [startTime, setStartTime] = useState(item.start_time ? item.start_time.slice(0, 5) : "");
+  const [endTime, setEndTime] = useState(item.end_time ? item.end_time.slice(0, 5) : "");
+  const [location, setLocationState] = useState<LocationValue>({
+    text: item.location_text ?? "",
+    lat: item.lat,
+    lng: item.lng,
+    resolvedText: item.location_text ?? "",
+    label: item.lat !== null && item.lng !== null ? "保存済みの位置" : null,
+    how: item.lat !== null && item.lng !== null ? "saved" : null,
+  });
   // 「見つからない」と警告されたあと、もう一度保存を押したら位置情報なしで保存する
   const [acceptNoLocation, setAcceptNoLocation] = useState(false);
   function setLocation(v: LocationValue) {
     setLocationState(v);
     setAcceptNoLocation(false);
   }
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(item.note ?? "");
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,34 +56,6 @@ export default function EditTimelineModal({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartY = useRef(0);
   const currentTranslateY = useRef(0);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // 編集対象のアイテムが変わるか、モーダルが開いたときにフォーム値を同期
-  useEffect(() => {
-    if (item && isOpen) {
-      setTitle(item.title);
-      setDayNumber(item.day_number);
-      setStartTime(item.start_time ? item.start_time.slice(0, 5) : "");
-      setEndTime(item.end_time ? item.end_time.slice(0, 5) : "");
-      setLocationState({
-        text: item.location_text ?? "",
-        lat: item.lat,
-        lng: item.lng,
-        resolvedText: item.location_text ?? "",
-        label: item.lat !== null && item.lng !== null ? "保存済みの位置" : null,
-        how: item.lat !== null && item.lng !== null ? "saved" : null,
-      });
-      setNote(item.note ?? "");
-      setAcceptNoLocation(false);
-      setError(null);
-      setTranslateY(0);
-      currentTranslateY.current = 0;
-      setIsDragging(false);
-    }
-  }, [item, isOpen]);
 
   // モーダル表示中の背景スクロール固定
   useEffect(() => {
@@ -131,8 +110,6 @@ export default function EditTimelineModal({
       currentTranslateY.current = 0;
     }
   }
-
-  if (!mounted || !isOpen || !item) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -198,7 +175,7 @@ export default function EditTimelineModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-modal-title"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/60 backdrop-blur-xs transition-opacity duration-200"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-bar/60 backdrop-blur-xs transition-opacity duration-200"
     >
       {/* 背景タップで閉じる */}
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
@@ -333,7 +310,7 @@ export default function EditTimelineModal({
             <button
               type="submit"
               disabled={saving || !title.trim()}
-              className="min-h-[44px] rounded-xl bg-amber px-6 py-2.5 text-sm font-bold text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
+              className="min-h-[44px] rounded-xl bg-amber px-6 py-2.5 text-sm font-bold text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
             >
               {saving ? "保存中…" : "変更を保存"}
             </button>
@@ -345,3 +322,12 @@ export default function EditTimelineModal({
   );
 }
 
+/**
+ * 開くたび・編集対象が変わるたびにフォームを初期化するため、開いている間だけ中身を描画し、
+ * 編集対象の id をキーにして作り直す。
+ */
+export default function EditTimelineModal(props: EditTimelineModalProps) {
+  const mounted = useMounted();
+  if (!mounted || !props.isOpen || !props.item) return null;
+  return <EditTimelineModalInner key={props.item.id} {...props} item={props.item} />;
+}

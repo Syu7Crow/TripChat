@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -7,8 +8,10 @@ import { useSupabaseUser } from "@/lib/supabase/useUser";
 import {
   computeDayNumbers,
   formatDayLabel,
+  formatDayParts,
   parseLocalDate,
   TIMELINE_ITEM_COLUMNS,
+  type SpotPreference,
   type TimelineItem,
   type TravelMode,
   type TripInfo,
@@ -23,10 +26,14 @@ import {
 } from "@/lib/travel-estimate";
 import { stationKey } from "@/lib/stations";
 import { useNearestStations } from "@/lib/useNearestStations";
+import { useSpotsData } from "@/lib/useSpotsData";
 import ChecklistTab from "./ChecklistTab";
 import MapTab from "./MapTab";
 import ChatTab from "./ChatTab";
+import SpotsTab, { type NewSpotInput } from "./SpotsTab";
 import SettingsTab from "./SettingsTab";
+import AppearanceScopeSwitch from "./AppearanceScopeSwitch";
+import { OtherMenu, OtherSubScreen, type OtherView } from "./OtherMenu";
 import MembersTab, { type TripMember } from "./MembersTab";
 import TripThemeEditor from "./TripThemeEditor";
 import TripDateEditor from "./TripDateEditor";
@@ -37,6 +44,7 @@ import Badge from "./Badge";
 import EditTimelineModal from "./EditTimelineModal";
 import AddTimelineModal from "./AddTimelineModal";
 import TravelModeModal from "./TravelModeModal";
+import WeatherBar from "./WeatherBar";
 
 function TravelModeIcon({ mode, className = "h-4 w-4" }: { mode: TravelMode; className?: string }) {
   switch (mode) {
@@ -162,18 +170,17 @@ function TravelSegmentCard({
   );
 }
 
-// 画面に出す移動手段(旧データの "driving" は normalizeMode でタクシー/自家用車に読み替える)
-const TRAVEL_MODES: Array<{ key: Exclude<TravelMode, "driving">; label: string }> = [
-  { key: "walking", label: "徒歩" },
-  { key: "transit", label: "電車" },
-  { key: "bus", label: "バス" },
-  { key: "taxi", label: "タクシー" },
-  { key: "car", label: "自動車" },
-  { key: "airplane", label: "飛行機" },
-  { key: "ferry", label: "フェリー" },
-];
-
 type Member = TripMember;
+
+/** 旅行ごとに端末へ保存した、移動手段の所要時間・運賃の手動設定を読む */
+function readTravelOverrides(tripId: string): Record<string, { minutes: number; fareYen: number }> {
+  try {
+    const saved = localStorage.getItem(`tripchat:travel_overrides:${tripId}`);
+    return saved ? JSON.parse(saved) : {};
+  } catch {
+    return {};
+  }
+}
 
 export default function TripScreen({ tripId }: { tripId: string }) {
   const supabase = createClient();
@@ -184,9 +191,10 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [extraDays, setExtraDays] = useState(1);
   const [activeDay, setActiveDay] = useState(1);
-  const [activeTab, setActiveTab] = useState<"timeline" | "map" | "checklist" | "chat" | "settings">(
-    "timeline"
-  );
+  const [activeTab, setActiveTab] = useState<"plan" | "spots" | "chat" | "settings">("plan");
+  const [otherView, setOtherView] = useState<OtherView>("menu");
+  const [planSubTab, setPlanSubTab] = useState<"timeline" | "checklist">("timeline");
+  const [spotsSubTab, setSpotsSubTab] = useState<"candidates" | "map">("candidates");
   const [editingItem, setEditingItem] = useState<TimelineItem | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedTravelSegment, setSelectedTravelSegment] = useState<{
@@ -203,19 +211,134 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   const [removed, setRemoved] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
 
+  // 候補スポット(認証の準備ができるまでは取得しない)
+  const {
+    spots: candidateSpots,
+    preferences: spotPreferences,
+    poll: spotPoll,
+    pollMembers: spotPollMembers,
+    pollVotes: spotPollVotes,
+    submissions: spotSubmissions,
+    loading: spotsLoading,
+    error: spotsError,
+    refetch: refetchSpots,
+  } = useSpotsData(tripId, ready ? userId : null);
+
+  // 候補スポットの操作。失敗したら throw し(SpotsTab側でエラー表示)、成功したら最新の状態を取り直す
+  async function handleAddCandidateSpot(input: NewSpotInput) {
+    if (!userId) throw new Error("not signed in");
+    const { error: insertError } = await supabase.from("spots").insert({
+      trip_id: tripId,
+      title: input.title,
+      category: input.category,
+      url: input.url,
+      memo: input.memo,
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+      status: "candidate",
+      added_by: userId,
+    });
+    if (insertError) throw insertError;
+    await refetchSpots();
+  }
+
+  async function handleEditCandidateSpot(spotId: string, input: NewSpotInput) {
+    if (!userId) throw new Error("not signed in");
+    const { error: updateError } = await supabase
+      .from("spots")
+      .update({
+        title: input.title,
+        category: input.category,
+        url: input.url,
+        memo: input.memo,
+        lat: input.lat ?? null,
+        lng: input.lng ?? null,
+      })
+      .eq("id", spotId);
+    if (updateError) throw updateError;
+    await refetchSpots();
+  }
+
+  async function handleQuickAddCandidateSpot(name: string, lat: number, lng: number) {
+    await handleAddCandidateSpot({
+      title: name,
+      category: "sightseeing",
+      url: null,
+      memo: null,
+      lat,
+      lng,
+    });
+  }
+
+  async function handleChangeSpotPreference(spotId: string, preference: SpotPreference) {
+    if (!userId) throw new Error("not signed in");
+    const { error: upsertError } = await supabase
+      .from("spot_preferences")
+      .upsert({ spot_id: spotId, user_id: userId, preference }, { onConflict: "spot_id,user_id" });
+    if (upsertError) throw upsertError;
+    await refetchSpots();
+  }
+
+  async function handleChangeSpotVotes(spotIds: string[]) {
+    // 受付中の投票があるときだけ提出できる
+    if (!spotPoll || spotPoll.status !== "active") throw new Error("no active poll");
+    const { error: rpcError } = await supabase.rpc("cast_spot_poll_votes", {
+      _poll_id: spotPoll.id,
+      _spot_ids: spotIds,
+    });
+    if (rpcError) throw rpcError;
+    // spot_poll_votes はRealtime購読していないため、ここで必ず取り直す
+    await refetchSpots();
+  }
+
+  async function handleArchiveSpot(spotId: string) {
+    const { error: rpcError } = await supabase.rpc("archive_spot_candidate", {
+      _spot_id: spotId,
+    });
+    if (rpcError) throw rpcError;
+    await refetchSpots();
+  }
+
+  async function handleRestoreSpot(spotId: string) {
+    const { error: rpcError } = await supabase.rpc("restore_spot_candidate", {
+      _spot_id: spotId,
+    });
+    if (rpcError) throw rpcError;
+    await refetchSpots();
+  }
+
+  // 投票の開始(旅行メンバーなら誰でも)。参加メンバーはSupabase側で自動登録される
+  async function handleStartSpotPoll() {
+    const { error: rpcError } = await supabase.rpc("start_spot_poll", { _trip_id: tripId });
+    if (rpcError) throw rpcError;
+    await refetchSpots();
+  }
+
+  // 投票の終了(投票開始者または旅行のownerのみ。最終的な可否はSupabase側が判定する)
+  async function handleCloseSpotPoll() {
+    if (!spotPoll || spotPoll.status !== "active") throw new Error("no active poll");
+    const { error: rpcError } = await supabase.rpc("close_spot_poll", { _poll_id: spotPoll.id });
+    if (rpcError) throw rpcError;
+    await refetchSpots();
+  }
+
+  // ボタンを出すかどうかの判定(表示のためだけ。権限の判定はSupabase側)
+  const isTripMember = !!userId && members.some((m) => m.user_id === userId);
+  const isTripOwner = !!userId && members.some((m) => m.user_id === userId && m.role === "owner");
+  const canStartSpotPoll = isTripMember;
+  const canCloseSpotPoll =
+    !!userId && spotPoll?.status === "active" && (spotPoll.started_by === userId || isTripOwner);
+
   // 移動手段の手動設定（所要時間・運賃）
   const [travelOverrides, setTravelOverrides] = useState<
     Record<string, { minutes: number; fareYen: number }>
-  >({});
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(`tripchat:travel_overrides:${tripId}`);
-      if (saved) {
-        setTravelOverrides(JSON.parse(saved));
-      }
-    } catch {}
-  }, [tripId]);
+  >(() => readTravelOverrides(tripId));
+  // 表示する旅行が切り替わったら、その旅行の手動設定を読み直す(描画中に前回値と比較して同期)
+  const [overridesTripId, setOverridesTripId] = useState(tripId);
+  if (overridesTripId !== tripId) {
+    setOverridesTripId(tripId);
+    setTravelOverrides(readTravelOverrides(tripId));
+  }
 
   function saveTravelOverride(itemId: string, minutes: number | null, fareYen: number | null) {
     setTravelOverrides((prev) => {
@@ -400,6 +523,19 @@ export default function TripScreen({ tripId }: { tripId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
 
+  // 候補スポットを日程に採用する。日程への追加とスポットの「採用済み」への変更は、
+  // Supabase側(RPC)がまとめて行う。失敗したら throw し、SpotsTab側でエラーを表示する
+  async function handleAdoptSpot(spotId: string, dayNumber: number) {
+    const { error: rpcError } = await supabase.rpc("adopt_spot_candidate", {
+      _spot_id: spotId,
+      _day_number: dayNumber,
+    });
+    if (rpcError) throw rpcError;
+    setToast({ kind: "info", text: `${dayNumber}日目の日程に追加しました` });
+    // スポット(採用済みへの変更)と日程表(追加された予定)を取り直す
+    await Promise.all([refetchSpots(), reloadItems()]);
+  }
+
   // 初回読み込み: ログインが済んだらデータを取得
   useEffect(() => {
     if (!ready || !userId) return;
@@ -535,7 +671,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   })();
 
   // 各予定の最寄り駅(電車が使えるかの判定に使う)
-  const { stations, retry: retryStations } = useNearestStations(dayItems);
+  const { stations } = useNearestStations(dayItems);
 
   // 地図の「発見」機能から、名前と位置だけでその日の予定に追加する
   async function handleQuickAddSpot(name: string, lat: number, lng: number) {
@@ -716,22 +852,18 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   const theme = resolveTheme(trip);
 
   const TAB_ICONS: Record<
-    "timeline" | "map" | "checklist" | "chat" | "settings",
+    "plan" | "spots" | "chat" | "settings",
     (props: { className?: string }) => React.JSX.Element
   > = {
-    timeline: ({ className = "h-5 w-5" }) => (
+    plan: ({ className = "h-5 w-5" }) => (
       <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
       </svg>
     ),
-    map: ({ className = "h-5 w-5" }) => (
+    spots: ({ className = "h-5 w-5" }) => (
       <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 6.75V15m6-6v8.25m.503-14.498l4.475 2.238a1.125 1.125 0 01.622.998v10.516a1.125 1.125 0 01-1.625.998l-4.475-2.238a1.125 1.125 0 00-.998 0l-5.002 2.501a1.125 1.125 0 01-.998 0l-4.475-2.238A1.125 1.125 0 012.25 18V7.484a1.125 1.125 0 011.625-.998l4.475 2.238a1.125 1.125 0 00.998 0l5.002-2.501a1.125 1.125 0 01.998 0z" />
-      </svg>
-    ),
-    checklist: ({ className = "h-5 w-5" }) => (
-      <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />
       </svg>
     ),
     chat: ({ className = "h-5 w-5" }) => (
@@ -747,19 +879,35 @@ export default function TripScreen({ tripId }: { tripId: string }) {
     ),
   };
 
+  const activeCandidateCount = candidateSpots.filter((s) => s.status === "candidate").length;
+
+  // 「その他」の画面を開く(ヘッダーのメンバー・日程ボタンからも使う)
+  function openOther(view: OtherView, scrollTo?: string) {
+    setOtherView(view);
+    setActiveTab("settings");
+    if (scrollTo) {
+      setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ behavior: "smooth" }), 50);
+    }
+  }
+
+  // 下部ナビ: すでに開いている「その他」をもう一度押すとメニューに戻る
+  function selectTab(key: "plan" | "spots" | "chat" | "settings") {
+    if (key === "settings" && activeTab === "settings") setOtherView("menu");
+    setActiveTab(key);
+  }
+
   const TABS: Array<{
-    key: "timeline" | "map" | "checklist" | "chat" | "settings";
+    key: "plan" | "spots" | "chat" | "settings";
     label: string;
     badge?: number;
   }> = [
-    { key: "timeline", label: "タイムライン" },
-    { key: "map", label: "地図" },
-    { key: "checklist", label: "持ち物" },
+    { key: "plan", label: "予定" },
+    { key: "spots", label: "スポット", badge: activeCandidateCount },
     { key: "chat", label: "チャット", badge: unreadChat },
-    { key: "settings", label: "設定" },
+    { key: "settings", label: "その他" },
   ];
 
-  const isFullViewTab = activeTab === "chat" || activeTab === "map";
+  const isFullViewTab = activeTab === "chat" || (activeTab === "spots" && spotsSubTab === "map");
 
   return (
     <main
@@ -789,13 +937,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
 
           <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-2 sm:gap-3">
             <button
-              onClick={() => {
-                setActiveTab("settings");
-                setTimeout(
-                  () => document.getElementById("members-section")?.scrollIntoView({ behavior: "smooth" }),
-                  50
-                );
-              }}
+              onClick={() => openOther("members", "members-section")}
               className="flex items-center -space-x-2 rounded-full p-0.5 transition hover:opacity-90 cursor-pointer"
               title="メンバー全員を見る"
               aria-label="メンバー全員を見る"
@@ -827,17 +969,11 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               {copied ? "コピーしました！" : `招待: ${trip.invite_code}`}
             </button>
             <button
-              onClick={() => {
-                setActiveTab("settings");
-                setTimeout(
-                  () => document.getElementById("dates-section")?.scrollIntoView({ behavior: "smooth" }),
-                  50
-                );
-              }}
+              onClick={() => openOther("trip", "dates-section")}
               className="rounded-lg border border-current/30 px-2.5 py-1 text-xs sm:text-sm opacity-85 transition hover:bg-current/10 cursor-pointer active:scale-95"
               title="日程を変更する"
             >
-              📅{" "}
+              <Icon name="calendar" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{" "}
               {trip.start_date
                 ? (() => {
                     const f = (d: string) => `${parseLocalDate(d).getMonth() + 1}/${parseLocalDate(d).getDate()}`;
@@ -874,19 +1010,13 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               title="クリックして旅行タイトルを変更"
             >
               <span className="truncate">{trip.title}</span>
-              <span className="text-xs opacity-60 group-hover:opacity-100 shrink-0">✏️</span>
+              <Icon name="pencil" className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100 shrink-0" />
             </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => {
-                setActiveTab("settings");
-                setTimeout(
-                  () => document.getElementById("members-section")?.scrollIntoView({ behavior: "smooth" }),
-                  50
-                );
-              }}
+              onClick={() => openOther("members", "members-section")}
               className="flex items-center -space-x-1.5 rounded-full p-0.5 transition hover:opacity-90 cursor-pointer"
               title="メンバー全員を見る"
               aria-label="メンバー全員を見る"
@@ -936,7 +1066,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
             return (
               <button
                 key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() => selectTab(tab.key)}
                 className={`rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition cursor-pointer ${
                   isActive ? "shadow-xs" : "text-ink-text/60 hover:bg-paper-line/40"
                 }`}
@@ -964,7 +1094,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
             return (
               <button
                 key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() => selectTab(tab.key)}
                 className={`relative flex flex-1 min-h-[48px] flex-col items-center justify-center py-1 transition-colors cursor-pointer active:scale-95 ${
                   isActive ? "text-teal font-bold" : "text-ink-text/50 hover:text-ink-text"
                 }`}
@@ -972,12 +1102,12 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                 <div className="relative">
                   <Icon className={`h-5 w-5 transition-transform ${isActive ? "scale-110 text-teal" : ""}`} />
                   {tab.badge && tab.badge > 0 ? (
-                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-bold text-ink shadow-xs">
+                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-xs font-bold text-on-amber shadow-xs">
                       {tab.badge > 99 ? "99+" : tab.badge}
                     </span>
                   ) : null}
                 </div>
-                <span className="mt-1 text-[11px] tracking-tight">{tab.label}</span>
+                <span className="mt-1 text-xs tracking-tight">{tab.label}</span>
               </button>
             );
           })}
@@ -990,23 +1120,108 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               : "pb-20 md:pb-0"
           }`}
         >
-        {activeTab === "checklist" && (
-          <div className="mt-6">
-            <ChecklistTab tripId={tripId} members={members} />
-          </div>
-        )}
+        {activeTab === "spots" && (
+          <div className={spotsSubTab === "map" ? "h-full flex flex-col min-h-0" : "mt-4"}>
+            <div className={spotsSubTab === "map" ? "px-3 pt-2 pb-1 shrink-0" : "mb-4"}>
+              <div
+                role="tablist"
+                aria-label="スポット表示切替"
+                className="inline-flex rounded-xl border border-paper-line bg-white/80 p-1 gap-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={spotsSubTab === "candidates"}
+                  onClick={() => setSpotsSubTab("candidates")}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                    spotsSubTab === "candidates"
+                      ? "bg-teal text-on-teal shadow-xs"
+                      : "text-ink-text/80 hover:bg-paper"
+                  }`}
+                >
+                  地図と一覧 ({activeCandidateCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={spotsSubTab === "map"}
+                  onClick={() => setSpotsSubTab("map")}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                    spotsSubTab === "map"
+                      ? "bg-teal text-on-teal shadow-xs"
+                      : "text-ink-text/80 hover:bg-paper"
+                  }`}
+                >
+                  地図を大きく
+                </button>
+              </div>
+            </div>
 
-        {activeTab === "map" && (
-          <div className="h-full flex flex-col min-h-0">
-            <MapTab
-              trip={trip}
-              dayNumber={activeDay}
-              dayNumbers={dayNumbers}
-              onSelectDay={setActiveDay}
-              dayItems={dayItems}
-              onAddSpot={handleQuickAddSpot}
-              selectedSpotId={selectedSpotId}
-            />
+            {spotsSubTab === "candidates" ? (
+              ready && userId ? (
+                spotsLoading ? (
+                  <p className="text-sm text-ink-text/60">候補スポットを読み込み中です…</p>
+                ) : (
+                  <>
+                    {spotsError && (
+                      <p className="mb-3 rounded-xl bg-paper-line/40 px-3.5 py-2.5 text-sm text-ink-text">
+                        {spotsError}
+                      </p>
+                    )}
+                    {/* 地図と一覧: 候補・予定の位置を小さな地図で確認しながら、下の一覧で希望・投票を行う */}
+                    <div className="mb-4 h-[240px] overflow-hidden rounded-2xl border border-paper-line shadow-xs md:h-[320px]">
+                      <MapTab
+                        trip={trip}
+                        dayNumber={activeDay}
+                        dayItems={dayItems}
+                        onAddSpot={handleQuickAddSpot}
+                        selectedSpotId={selectedSpotId}
+                        candidateSpots={candidateSpots}
+                        onAddCandidateSpot={handleQuickAddCandidateSpot}
+                      />
+                    </div>
+                    <SpotsTab
+                      spots={candidateSpots}
+                      members={members}
+                      currentUserId={userId}
+                      preferences={spotPreferences}
+                      poll={spotPoll}
+                      pollMembers={spotPollMembers}
+                      pollVotes={spotPollVotes}
+                      submissions={spotSubmissions}
+                      onAddSpot={handleAddCandidateSpot}
+                      onEditSpot={handleEditCandidateSpot}
+                      onChangePreference={handleChangeSpotPreference}
+                      onChangeVotes={handleChangeSpotVotes}
+                      onArchive={handleArchiveSpot}
+                      onRestore={handleRestoreSpot}
+                      canStartPoll={canStartSpotPoll}
+                      canClosePoll={canCloseSpotPoll}
+                      onStartPoll={handleStartSpotPoll}
+                      onClosePoll={handleCloseSpotPoll}
+                      dayOptions={dayNumbers.map((d) => ({ value: d, label: formatDayLabel(trip, d) }))}
+                      onAdoptSpot={handleAdoptSpot}
+                      onDiscussInChat={() => setActiveTab("chat")}
+                      near={nearPoint}
+                    />
+                  </>
+                )
+              ) : null
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col">
+                <MapTab
+                  trip={trip}
+                  dayNumber={activeDay}
+                  dayNumbers={dayNumbers}
+                  onSelectDay={setActiveDay}
+                  dayItems={dayItems}
+                  onAddSpot={handleQuickAddSpot}
+                  selectedSpotId={selectedSpotId}
+                  candidateSpots={candidateSpots}
+                  onAddCandidateSpot={handleQuickAddCandidateSpot}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -1023,64 +1238,152 @@ export default function TripScreen({ tripId }: { tripId: string }) {
         )}
 
         {activeTab === "settings" && (
-          <div className="mt-6 space-y-10">
-            <div id="members-section" className="scroll-mt-6">
-              <MembersTab
-                members={members}
-                currentUserId={userId}
-                tripId={tripId}
-                inviteCode={trip.invite_code}
-                error={membersError}
-                onRefresh={loadMembers}
+          <div className="mt-6 pb-4">
+            {otherView === "menu" && (
+              <OtherMenu
+                tripTitle={trip.title}
+                dateText={
+                  trip.start_date
+                    ? trip.end_date && trip.end_date !== trip.start_date
+                      ? `${trip.start_date.replaceAll("-", "/")} 〜 ${trip.end_date.replaceAll("-", "/")}`
+                      : trip.start_date.replaceAll("-", "/")
+                    : "日程未定"
+                }
+                memberCount={members.length}
+                onOpen={setOtherView}
               />
-            </div>
-            <div className="border-t border-paper-line pt-8">
-              <TripDateEditor
-                key={`${trip.start_date ?? ""}-${trip.end_date ?? ""}`}
-                trip={trip}
-                items={items}
-                onSaved={handleDatesSaved}
-              />
-            </div>
-            <div className="border-t border-paper-line pt-8">
-              <TripThemeEditor
-                key={`${trip.header_color ?? ""}-${trip.header_text_color ?? ""}`}
-                trip={trip}
-                onSaved={handleThemeSaved}
-              />
-            </div>
-            <div className="border-t border-paper-line pt-8">
-              <SettingsTab
-                trip={trip}
-                onProfileSaved={loadMembers}
-                onTripUpdated={loadAll}
-              />
-            </div>
+            )}
+            {otherView === "members" && (
+              <OtherSubScreen view="members" onBack={() => setOtherView("menu")}>
+                <div id="members-section" className="scroll-mt-6">
+                  <MembersTab
+                    members={members}
+                    currentUserId={userId}
+                    tripId={tripId}
+                    inviteCode={trip.invite_code}
+                    error={membersError}
+                    onRefresh={loadMembers}
+                  />
+                </div>
+              </OtherSubScreen>
+            )}
+            {otherView === "trip" && (
+              <OtherSubScreen view="trip" onBack={() => setOtherView("menu")}>
+                <SettingsTab trip={trip} section="trip" onProfileSaved={loadMembers} onTripUpdated={loadAll} />
+                <div className="border-t border-paper-line pt-8">
+                  <TripDateEditor
+                    key={`${trip.start_date ?? ""}-${trip.end_date ?? ""}`}
+                    trip={trip}
+                    items={items}
+                    onSaved={handleDatesSaved}
+                  />
+                </div>
+                <div className="border-t border-paper-line pt-8">
+                  <TripThemeEditor
+                    key={`${trip.header_color ?? ""}-${trip.header_text_color ?? ""}`}
+                    trip={trip}
+                    onSaved={handleThemeSaved}
+                  />
+                </div>
+              </OtherSubScreen>
+            )}
+            {otherView === "appearance" && (
+              <OtherSubScreen view="appearance" onBack={() => setOtherView("menu")}>
+                <AppearanceScopeSwitch tripId={tripId} />
+              </OtherSubScreen>
+            )}
+            {otherView === "account" && (
+              <OtherSubScreen view="account" onBack={() => setOtherView("menu")}>
+                <SettingsTab trip={trip} section="account" onProfileSaved={loadMembers} onTripUpdated={loadAll} />
+              </OtherSubScreen>
+            )}
+            {otherView === "privacy" && (
+              <OtherSubScreen view="privacy" onBack={() => setOtherView("menu")}>
+                <SettingsTab trip={trip} section="privacy" onProfileSaved={loadMembers} onTripUpdated={loadAll} />
+              </OtherSubScreen>
+            )}
           </div>
         )}
 
-        {activeTab === "timeline" && (
+        {activeTab === "plan" && (
           <div className="w-full max-w-4xl mx-auto pb-24 md:pb-12 pt-2">
-            {/* 日程タブ: スマホでは横スクロール（最低44pxのタップ領域） */}
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1.5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
-                {dayNumbers.map((day) => (
-                  <button
-                    key={day}
-                    onClick={() => setActiveDay(day)}
-                    className={`min-h-[44px] shrink-0 rounded-full px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-95 ${
-                      activeDay === day
-                        ? "shadow-sm"
-                        : "border border-paper-line bg-white/80 text-ink-text/80 hover:bg-white"
-                    }`}
-                    style={
-                      activeDay === day
-                        ? { backgroundColor: theme.bg, color: theme.sub }
-                        : undefined
-                    }
-                  >
-                    {formatDayLabel(trip, day)}
-                  </button>
-                ))}
+            {/* 予定サブタブ（スケジュール / 持ち物） */}
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="予定表示切替"
+                className="inline-flex rounded-xl border border-paper-line bg-white/80 p-1 gap-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={planSubTab === "timeline"}
+                  onClick={() => setPlanSubTab("timeline")}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                    planSubTab === "timeline"
+                      ? "bg-teal text-on-teal shadow-xs"
+                      : "text-ink-text/80 hover:bg-paper"
+                  }`}
+                >
+                  スケジュール
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={planSubTab === "checklist"}
+                  onClick={() => setPlanSubTab("checklist")}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                    planSubTab === "checklist"
+                      ? "bg-teal text-on-teal shadow-xs"
+                      : "text-ink-text/80 hover:bg-paper"
+                  }`}
+                >
+                  持ち物
+                </button>
+              </div>
+            </div>
+
+            {planSubTab === "checklist" ? (
+              <div className="mt-2">
+                <ChecklistTab tripId={tripId} members={members} />
+              </div>
+            ) : (
+              <>
+            {/* 気象庁天気予報バー */}
+            <WeatherBar trip={trip} activeDay={activeDay} nearPoint={nearPoint} />
+
+            {/* 日程ピル: 日目と日付の2行表示。日数が多いときは横スクロール(最低44pxのタップ領域) */}
+            <div
+              role="tablist"
+              aria-label="日程の切り替え"
+              className="flex items-stretch gap-2 overflow-x-auto no-scrollbar py-1.5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0"
+            >
+                {dayNumbers.map((day) => {
+                  const parts = formatDayParts(trip, day);
+                  const selected = activeDay === day;
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveDay(day)}
+                      className={`flex min-h-[52px] min-w-[84px] flex-1 shrink-0 flex-col items-center justify-center rounded-2xl px-3 py-1.5 transition cursor-pointer active:scale-95 ${
+                        selected
+                          ? "shadow-sm"
+                          : "border border-paper-line bg-white/80 text-ink-text/80 hover:bg-white"
+                      }`}
+                      style={selected ? { backgroundColor: theme.bg, color: theme.sub } : undefined}
+                    >
+                      <span className="text-sm font-bold leading-tight">{parts.dayLabel}</span>
+                      {parts.short && (
+                        <span className={`text-xs leading-tight ${selected ? "opacity-85" : "text-ink-text/60"}`}>
+                          {parts.short}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
                 {!trip.start_date && (
                   <button
                     onClick={() => {
@@ -1088,10 +1391,19 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                       setExtraDays(next);
                       setActiveDay(next);
                     }}
-                    className="min-h-[44px] shrink-0 rounded-full border border-dashed border-amber px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-dark hover:bg-amber/10 cursor-pointer active:scale-95"
+                    className="min-h-[52px] shrink-0 rounded-2xl border border-dashed border-amber px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-dark hover:bg-amber/10 cursor-pointer active:scale-95"
                   >
                     + 日を追加
                   </button>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <h2 className="font-display text-base font-bold text-ink">
+                  {(formatDayParts(trip, activeDay).long ?? `${activeDay}日目`) + "の予定"}
+                </h2>
+                {dayItems.length > 1 && (
+                  <span className="text-xs text-ink-text/60">時刻の順に並んでいます</span>
                 )}
               </div>
 
@@ -1121,7 +1433,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                         )
                       : null;
 
-                  let mode: TravelMode = item.travel_mode
+                  const mode: TravelMode = item.travel_mode
                     ? normalizeMode(item.travel_mode, distanceKm ?? 10)
                     : distanceKm !== null && distanceKm <= 1.2
                     ? "walking"
@@ -1215,12 +1527,19 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                           }}
                           className="min-w-0 flex-1 cursor-pointer"
                         >
-                          <p className="font-bold text-base sm:text-lg text-ink leading-snug break-words">
-                            {item.title}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-base sm:text-lg text-ink leading-snug break-words">
+                              {item.title}
+                            </p>
+                            {item.spot_id && (
+                              <span className="rounded-full bg-amber/20 px-2 py-0.5 text-xs font-semibold text-amber-dark">
+                                候補から採用
+                              </span>
+                            )}
+                          </div>
                           {item.location_text && (
                             <p className="mt-1 text-xs sm:text-sm text-ink-text/70 break-words">
-                              📍 {item.location_text}
+                              <Icon name="pin" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{item.location_text}
                             </p>
                           )}
                           {item.note && (
@@ -1229,7 +1548,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                             </p>
                           )}
                           {item.lat === null && (
-                            <p className="mt-1 text-[11px] text-ink-text/40 font-normal">
+                            <p className="mt-1 text-xs text-ink-text/50 font-normal">
                               (位置情報なし・地図には表示されません)
                               {item.location_text ? " 編集から場所を検索し直せます" : ""}
                             </p>
@@ -1247,13 +1566,14 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                               type="button"
                               onClick={() => {
                                 setSelectedSpotId(item.id);
-                                setActiveTab("map");
+                                setSpotsSubTab("map");
+                                setActiveTab("spots");
                               }}
                               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-teal hover:bg-teal/10 transition cursor-pointer"
                               title="地図で位置を確認"
                               aria-label="地図で確認"
                             >
-                              <span className="text-base">📍</span>
+                              <Icon name="pin" className="h-5 w-5" />
                             </button>
                           )}
 
@@ -1314,18 +1634,20 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                   <span>新しい予定を追加</span>
                 </button>
               </div>
+              </>
+            )}
           </div>
         )}
         </div>
       </section>
 
       {/* スマホ用 右下固定の大きなフローティング「＋」ボタン */}
-      {activeTab === "timeline" && (
+      {activeTab === "plan" && planSubTab === "timeline" && (
         <button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
           aria-label="予定を追加"
-          className="fixed right-5 bottom-20 md:hidden z-30 flex h-14 w-14 items-center justify-center rounded-full bg-amber text-ink shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+          className="fixed right-5 bottom-20 md:hidden z-30 flex h-14 w-14 items-center justify-center rounded-full bg-amber text-on-amber shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
         >
           <svg
             className="h-7 w-7"
@@ -1395,7 +1717,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               toast.kind === "warn" ? "text-amber-dark" : "text-ink-text"
             }`}
           >
-            {toast.kind === "warn" ? "⚠️ " : "📍 "}
+            <Icon name={toast.kind === "warn" ? "alert" : "pin"} className="mr-1 inline h-4 w-4 align-[-3px]" />
             {toast.text}
           </p>
           <div className="mt-2 flex items-center justify-end gap-3">
@@ -1427,25 +1749,25 @@ export default function TripScreen({ tripId }: { tripId: string }) {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bar/60 backdrop-blur-xs p-4"
         >
           <div className="fixed inset-0" onClick={() => setIsEditTitleOpen(false)} />
-          <div className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl z-10 animate-in fade-in text-ink">
-            <h3 className="text-base font-bold text-gray-900 mb-1">旅行タイトルの変更</h3>
-            <p className="text-xs text-gray-500 mb-4">旅行グループ全員の画面に反映されます。</p>
+          <div className="relative w-full max-w-sm rounded-2xl border border-paper-line bg-paper p-5 shadow-2xl z-10 animate-in fade-in text-ink">
+            <h3 className="text-base font-bold text-ink mb-1">旅行タイトルの変更</h3>
+            <p className="text-xs text-ink-muted mb-4">旅行グループ全員の画面に反映されます。</p>
             <input
               type="text"
               value={editingTripTitle}
               onChange={(e) => setEditingTripTitle(e.target.value)}
               placeholder="例: 東京観光旅行"
-              className="w-full rounded-xl border border-gray-300 p-2.5 text-sm font-semibold text-ink focus:border-teal focus:outline-none"
+              className="w-full min-h-[46px] rounded-xl border border-paper-line bg-white px-3 py-2.5 text-sm font-semibold text-ink focus:border-teal focus:outline-none"
               autoFocus
             />
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsEditTitleOpen(false)}
-                className="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 cursor-pointer"
+                className="min-h-[44px] rounded-xl px-4 py-2 text-xs font-medium text-ink-muted hover:bg-paper-line/40 cursor-pointer"
               >
                 キャンセル
               </button>
@@ -1453,7 +1775,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                 type="button"
                 onClick={handleSaveTripTitle}
                 disabled={!editingTripTitle.trim() || savingTripTitle}
-                className="rounded-lg bg-teal px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-teal px-5 py-2 text-xs font-bold text-on-teal shadow-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 {savingTripTitle ? "保存中…" : "保存"}
               </button>

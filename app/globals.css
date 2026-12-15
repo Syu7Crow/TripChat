@@ -12,9 +12,193 @@
   --color-teal-soft: #dcece8;
   --color-ink-text: #2a2420;
 
+  /* 役割ごとに分けた色。いまは上の色と同じ値(見た目は変わらない) */
+  --color-bar: #17222c; /* 暗い面(ヘッダー・選択中のボタン・モーダルの暗幕) */
+  --color-on-bar: #faf6ee; /* bar の上の文字 */
+  --color-on-teal: #ffffff; /* teal の面の上の文字 */
+  --color-on-amber: #17222c; /* amber の面の上の文字 */
+  --color-on-solid: #ffffff; /* 赤など固定色の面の上の文字・画像の上の枠 */
+
   /* head内の<link>でGoogle Fontsを読み込んでいる(app/layout.tsx参照) */
   --font-display: "Shippori Mincho", serif;
   --font-body: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", sans-serif;
+}
+
+/* ====================================================================
+ * テーマ(外観設定)
+ *  - Natural: 上の @theme の値のまま。何も上書きしない(現在のデザインを変えない)。
+ *  - Simple / Modern / Dark: <html data-theme="..."> のときだけ、色の変数を上書きする。
+ *  - Custom: 3色から計算した色を、JS が <html> の style に直接書く(data-theme="custom")。
+ *  - 値の元は lib/appTheme.ts の PRESET_THEMES。色を変えるときは両方をそろえること。
+ *  - data-theme と data-scheme は、初回表示のスクリプト(lib/themeBootScript.ts)と
+ *    ThemeProvider が <html> に付ける。
+ * ==================================================================== */
+
+/* 新しく名前を付けた色(ナチュラルの値)。Natural では、これを使うクラスがないので見た目は変わらない */
+:root {
+  --color-ink-muted: #7d7872;
+  --color-danger: #c10007;
+  --color-danger-soft: #fef2f2;
+  --color-success: #007a55;
+  --color-success-soft: #ecfdf5;
+  --color-warning: #973c00;
+  --color-warning-soft: #fffbeb;
+}
+
+/* Simple: ホワイト × ネイビー */
+:root[data-theme="simple"] {
+  --color-paper: #f6f8fb;
+  --color-white: #ffffff;
+  --color-ink: #14213d;
+  --color-ink-text: #1f2a44;
+  --color-ink-muted: #5f6779;
+  --color-paper-line: #d3dae6;
+  --color-teal: #2c4a8a;
+  --color-teal-soft: #e3e9f5;
+  --color-amber: #dca643;
+  --color-amber-dark: #8a5d0c;
+  --color-bar: #14213d;
+  --color-on-bar: #f6f8fb;
+  --color-on-teal: #ffffff;
+  --color-on-amber: #14213d;
+  --color-on-solid: #ffffff;
+  --color-danger: #ab231b;
+  --color-danger-soft: #fdeceb;
+  --color-success: #17683a;
+  --color-success-soft: #e6f4ec;
+  --color-warning: #8a5300;
+  --color-warning-soft: #fdf1d6;
+}
+
+/* Modern: ベージュ × テラコッタ */
+:root[data-theme="modern"] {
+  --color-paper: #f3ece2;
+  --color-white: #fbf7f1;
+  --color-ink: #3a2a22;
+  --color-ink-text: #3a2d27;
+  --color-ink-muted: #675b54;
+  --color-paper-line: #dccfbf;
+  --color-teal: #a84a2f;
+  --color-teal-soft: #f4e6dc;
+  --color-amber: #d9923f;
+  --color-amber-dark: #8f4f12;
+  --color-bar: #3a2a22;
+  --color-on-bar: #f3ece2;
+  --color-on-teal: #ffffff;
+  --color-on-amber: #3a2a22;
+  --color-on-solid: #ffffff;
+  --color-danger: #a8281f;
+  --color-danger-soft: #f8e1da;
+  --color-success: #27693a;
+  --color-success-soft: #e3eddc;
+  --color-warning: #8a5000;
+  --color-warning-soft: #f6e3bd;
+}
+
+/* Dark: チャコール × 落ち着いたアクセント */
+:root[data-theme="dark"] {
+  --color-paper: #1d2024;
+  --color-white: #272b30;
+  --color-ink: #ece7de;
+  --color-ink-text: #dcd8d0;
+  --color-ink-muted: #a6a5a0;
+  --color-paper-line: #3d434a;
+  --color-teal: #7fb5a9;
+  --color-teal-soft: #263a37;
+  --color-amber: #d4a35c;
+  --color-amber-dark: #e0b46f;
+  --color-bar: #14171a;
+  --color-on-bar: #ece7de;
+  --color-on-teal: #14181b;
+  --color-on-amber: #14181b;
+  --color-on-solid: #14181b;
+  --color-danger: #f2877f;
+  --color-danger-soft: #3a2224;
+  --color-success: #79d08f;
+  --color-success-soft: #1f3327;
+  --color-warning: #e6b455;
+  --color-warning-soft: #3a2f18;
+}
+
+/* 暗い配色のとき、フォーム部品・スクロールバーも暗くする */
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+}
+
+/*
+ * Natural 以外のテーマでは、Tailwind の標準色(赤・緑・琥珀・青・灰)も、テーマの色に置き換える。
+ * コンポーネントの className は変えず、色の変数だけを差し替える。
+ * 赤いバッジ・ボタン(bg-red-600)の上の文字は、--color-on-solid(danger の上で読める色)。
+ * 赤の300(border-red-300 / 黒い幕の上の text-red-300)は、どちらの面でも使えるので置き換えない。
+ */
+:root[data-theme]:not([data-theme="natural"]) {
+  --color-red-50: var(--color-danger-soft);
+  --color-red-100: var(--color-danger-soft);
+  --color-red-200: var(--color-danger-soft);
+  --color-red-500: var(--color-danger);
+  --color-red-600: var(--color-danger);
+  --color-red-700: var(--color-danger);
+  --color-red-800: var(--color-danger);
+
+  --color-emerald-50: var(--color-success-soft);
+  --color-emerald-100: var(--color-success-soft);
+  --color-emerald-200: var(--color-success-soft);
+  --color-emerald-700: var(--color-success);
+
+  --color-amber-50: var(--color-warning-soft);
+  --color-amber-100: var(--color-warning-soft);
+  --color-amber-200: var(--color-warning-soft);
+  --color-amber-800: var(--color-warning);
+
+  --color-sky-700: var(--color-teal);
+  --color-teal-300: var(--color-teal-soft);
+  --color-teal-900: var(--color-ink);
+
+  --color-gray-50: var(--color-paper);
+  --color-gray-100: var(--color-paper-line);
+  --color-gray-200: var(--color-paper-line);
+  --color-gray-300: var(--color-paper-line);
+  --color-gray-400: var(--color-ink-muted);
+  --color-gray-500: var(--color-ink-muted);
+  --color-gray-600: var(--color-ink-muted);
+  --color-gray-700: var(--color-ink-text);
+  --color-gray-800: var(--color-ink-text);
+  --color-gray-900: var(--color-ink);
+}
+
+/* 枠線や淡い面は、色を混ぜてなじませる(color-mix に対応した端末のみ。非対応なら上の単色になる) */
+@supports (color: color-mix(in oklab, red, red)) {
+  :root[data-theme]:not([data-theme="natural"]) {
+    --color-red-200: color-mix(in oklab, var(--color-danger) 30%, var(--color-white));
+    --color-emerald-200: color-mix(in oklab, var(--color-success) 30%, var(--color-white));
+    --color-amber-200: color-mix(in oklab, var(--color-warning) 30%, var(--color-white));
+    --color-teal-300: color-mix(in oklab, var(--color-teal) 45%, var(--color-white));
+    --color-gray-50: color-mix(in oklab, var(--color-paper) 55%, var(--color-white));
+    --color-gray-100: color-mix(in oklab, var(--color-paper-line) 35%, var(--color-white));
+    --color-gray-300: color-mix(in oklab, var(--color-paper-line) 70%, var(--color-ink-muted));
+  }
+}
+
+/* 地図(Leaflet): ポップアップ・ズームボタンの面をテーマの色に。暗い配色では地図タイルも少し落とす */
+:root[data-theme]:not([data-theme="natural"]) .leaflet-container {
+  background: var(--color-paper);
+}
+:root[data-theme]:not([data-theme="natural"]) .leaflet-popup-content-wrapper,
+:root[data-theme]:not([data-theme="natural"]) .leaflet-popup-tip {
+  background: var(--color-white);
+  color: var(--color-ink-text);
+}
+:root[data-theme]:not([data-theme="natural"]) .leaflet-bar a {
+  background-color: var(--color-white);
+  color: var(--color-ink-text);
+  border-bottom-color: var(--color-paper-line);
+}
+:root[data-theme]:not([data-theme="natural"]) .leaflet-bar a:hover,
+:root[data-theme]:not([data-theme="natural"]) .leaflet-bar a:focus {
+  background-color: var(--color-paper);
+}
+:root[data-scheme="dark"] .leaflet-tile-pane {
+  filter: brightness(0.78) contrast(1.05) saturate(0.85);
 }
 
 html {

@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
@@ -15,6 +16,14 @@ import type {
 } from "@/lib/trip-utils";
 import Avatar from "./Avatar";
 import type { TripMember } from "./MembersTab";
+import LocationPicker, {
+  EMPTY_LOCATION,
+  resolveLocation,
+  type LocationValue,
+} from "./LocationPicker";
+import type { LatLng } from "@/lib/geocode";
+import { buildPreferenceInsights, type SpotPreferenceInsight } from "@/lib/spotInsights";
+import { MemberPreferenceList, MinorityMustBadge, MinorityMustPanel } from "./SpotInsights";
 
 /** スポット追加フォームから親に渡す入力(空欄は null) */
 export type NewSpotInput = {
@@ -22,6 +31,8 @@ export type NewSpotInput = {
   category: SpotCategory | null;
   url: string | null;
   memo: string | null;
+  lat?: number | null;
+  lng?: number | null;
 };
 
 /**
@@ -53,11 +64,27 @@ export type SpotsTabProps = {
    */
   submissions: SpotPollSubmission[];
   onAddSpot: (input: NewSpotInput) => Promise<void>;
+  onEditSpot?: (spotId: string, input: NewSpotInput) => Promise<void>;
+  near?: LatLng | null;
   onChangePreference: (spotId: string, preference: SpotPreference) => Promise<void>;
   /** 自分が投票するスポットのid一覧(チェックを全部まとめて渡す。0件もあり得る) */
   onChangeVotes: (spotIds: string[]) => Promise<void>;
   onArchive: (spotId: string) => Promise<void>;
   onRestore: (spotId: string) => Promise<void>;
+  /** 投票を始められるか(旅行メンバー全員)。省略時は開始ボタンを出さない */
+  canStartPoll?: boolean;
+  /** 投票を終われるか(投票開始者または旅行のowner)。省略時は終了ボタンを出さない */
+  canClosePoll?: boolean;
+  /** 投票を始める。失敗したら reject する */
+  onStartPoll?: () => Promise<void>;
+  /** 進行中の投票を終了する。失敗したら reject する */
+  onClosePoll?: () => Promise<void>;
+  /** 日程に採用するときに選べる日(何日目か)の一覧。空・省略時は「日程に採用」を出さない */
+  dayOptions?: Array<{ value: number; label: string }>;
+  /** 少数派Mustの候補などについて、チャットで相談する画面へ移る */
+  onDiscussInChat?: () => void;
+  /** 候補を日程に採用する。失敗したら reject する */
+  onAdoptSpot?: (spotId: string, dayNumber: number) => Promise<void>;
 };
 
 /** アーカイブ = status が "rejected" のスポット(削除はしない) */
@@ -82,9 +109,9 @@ const PREFERENCE_OPTIONS: Array<{
   label: string;
   selectedClass: string;
 }> = [
-  { value: "must", label: "絶対に行きたい", selectedClass: "border-amber bg-amber text-ink" },
-  { value: "want", label: "行きたい", selectedClass: "border-teal bg-teal text-white" },
-  { value: "either", label: "どちらでもよい", selectedClass: "border-ink bg-ink text-paper" },
+  { value: "must", label: "絶対に行きたい", selectedClass: "border-amber bg-amber text-on-amber" },
+  { value: "want", label: "行きたい", selectedClass: "border-teal bg-teal text-on-teal" },
+  { value: "either", label: "どちらでもよい", selectedClass: "border-bar bg-bar text-on-bar" },
 ];
 
 const SAVE_ERROR_MESSAGE = "保存できませんでした。通信を確認して、もう一度お試しください。";
@@ -113,6 +140,12 @@ function sameIds(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
+/** 主なボタン・補助ボタンの見た目(投票の開始・終了、日程への採用で共通) */
+const PRIMARY_BUTTON =
+  "min-h-[44px] rounded-xl bg-amber px-4 py-2 text-sm font-bold text-on-amber shadow-xs transition hover:opacity-90 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50";
+const SECONDARY_BUTTON =
+  "min-h-[44px] rounded-xl border border-paper-line bg-white px-4 py-2 text-sm font-bold text-ink transition hover:bg-paper-line/40 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50";
+
 const INPUT_CLASS =
   "w-full min-h-[46px] rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs box-border";
 
@@ -120,17 +153,38 @@ const INPUT_CLASS =
 /* スポット追加フォーム(ボトムシート)                                   */
 /* ------------------------------------------------------------------ */
 
-function AddSpotModal({
+function SpotFormModal({
+  mode,
+  initialSpot,
+  near,
   onClose,
   onSubmit,
 }: {
+  mode: "add" | "edit";
+  initialSpot?: Spot | null;
+  near?: LatLng | null;
   onClose: () => void;
   onSubmit: (input: NewSpotInput) => Promise<void>;
 }) {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<SpotCategory | null>(null);
-  const [url, setUrl] = useState("");
-  const [memo, setMemo] = useState("");
+  const [title, setTitle] = useState(initialSpot?.title ?? "");
+  const [category, setCategory] = useState<SpotCategory | null>(initialSpot?.category ?? null);
+  const [url, setUrl] = useState(initialSpot?.url ?? "");
+  const [memo, setMemo] = useState(initialSpot?.memo ?? "");
+  const [showLocation, setShowLocation] = useState(
+    initialSpot?.lat != null && initialSpot?.lng != null
+  );
+  const [location, setLocation] = useState<LocationValue>(() =>
+    initialSpot?.lat != null && initialSpot?.lng != null
+      ? {
+          text: "",
+          lat: initialSpot.lat,
+          lng: initialSpot.lng,
+          resolvedText: "",
+          label: "登録済みの位置",
+          how: "saved",
+        }
+      : EMPTY_LOCATION
+  );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -162,15 +216,25 @@ function AddSpotModal({
     setSubmitting(true);
     setFormError(null);
     try {
+      let lat = showLocation ? location.lat : null;
+      let lng = showLocation ? location.lng : null;
+      if (showLocation && location.text.trim() && lat == null) {
+        const resolved = await resolveLocation(location, near);
+        lat = resolved.value.lat;
+        lng = resolved.value.lng;
+      }
+
       await onSubmit({
         title: trimmedTitle,
         category,
         url: normalizedUrl || null,
         memo: memo.trim() || null,
+        lat,
+        lng,
       });
       onClose();
     } catch {
-      setFormError("追加できませんでした。通信を確認して、もう一度お試しください。");
+      setFormError("保存できませんでした。通信を確認して、もう一度お試しください。");
       setSubmitting(false);
     }
   }
@@ -179,17 +243,19 @@ function AddSpotModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="候補スポットを追加"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/60 backdrop-blur-xs"
+      aria-label={mode === "add" ? "候補スポットを追加" : "候補スポットを編集"}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-bar/60 backdrop-blur-xs"
     >
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
       <div className="relative z-10 w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-5 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-paper-line pb-3">
-          <h2 className="font-display text-lg font-bold text-ink">候補スポットを追加</h2>
+          <h2 className="font-display text-lg font-bold text-ink">
+            {mode === "add" ? "候補スポットを追加" : "候補スポットを編集"}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-2xl leading-none text-ink-text/50 transition hover:bg-paper-line/50 hover:text-ink cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-xl text-2xl leading-none text-ink-text/50 transition hover:bg-paper-line/50 hover:text-ink cursor-pointer"
             aria-label="閉じる"
           >
             ×
@@ -198,7 +264,7 @@ function AddSpotModal({
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-ink-text/70">
+            <label className="mb-1 block text-xs font-semibold text-ink-text/75">
               スポット名 <span className="text-red-500">*</span>
             </label>
             <input
@@ -213,7 +279,7 @@ function AddSpotModal({
           </div>
 
           <div>
-            <p className="mb-1 text-xs font-semibold text-ink-text/70">カテゴリ (任意)</p>
+            <p className="mb-1 text-xs font-semibold text-ink-text/75">カテゴリ (任意)</p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="カテゴリ">
               {CATEGORY_OPTIONS.map((c) => {
                 const selected = category === c.value;
@@ -223,10 +289,10 @@ function AddSpotModal({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setCategory(selected ? null : c.value)}
-                    className={`min-h-[40px] rounded-full px-4 py-1.5 text-sm font-medium transition cursor-pointer ${
+                    className={`min-h-[44px] rounded-full px-4 py-1.5 text-sm font-medium transition cursor-pointer ${
                       selected
-                        ? "bg-ink text-paper shadow-xs"
-                        : "border border-paper-line bg-white text-ink-text/70 hover:border-ink/30"
+                        ? "bg-bar text-on-bar shadow-xs"
+                        : "border border-paper-line bg-white text-ink-text/75 hover:border-ink/30"
                     }`}
                   >
                     {c.label}
@@ -237,7 +303,7 @@ function AddSpotModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-ink-text/70">URL (任意)</label>
+            <label className="mb-1 block text-xs font-semibold text-ink-text/75">URL (任意)</label>
             <input
               type="text"
               inputMode="url"
@@ -251,7 +317,7 @@ function AddSpotModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-ink-text/70">メモ (任意)</label>
+            <label className="mb-1 block text-xs font-semibold text-ink-text/75">メモ (任意)</label>
             <textarea
               rows={3}
               value={memo}
@@ -259,6 +325,22 @@ function AddSpotModal({
               placeholder="おすすめポイントや営業時間など"
               className="w-full resize-none rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs box-border"
             />
+          </div>
+
+          <div className="rounded-xl border border-paper-line bg-white/50 p-3">
+            <button
+              type="button"
+              onClick={() => setShowLocation((v) => !v)}
+              className="flex min-h-[36px] w-full items-center justify-between text-xs font-semibold text-teal cursor-pointer"
+            >
+              <span>地図の位置を設定する（任意）</span>
+              <span>{showLocation ? "閉じる ▲" : "開く ▼"}</span>
+            </button>
+            {showLocation && (
+              <div className="mt-2.5">
+                <LocationPicker value={location} onChange={setLocation} near={near} />
+              </div>
+            )}
           </div>
 
           {formError && (
@@ -271,9 +353,9 @@ function AddSpotModal({
             <button
               type="submit"
               disabled={submitting || !title.trim()}
-              className="flex min-h-[50px] w-full items-center justify-center rounded-xl bg-amber px-5 py-3 text-base font-bold text-ink shadow-sm transition hover:opacity-90 active:scale-98 disabled:opacity-50 cursor-pointer"
+              className="flex min-h-[50px] w-full items-center justify-center rounded-xl bg-amber px-5 py-3 text-base font-bold text-on-amber shadow-sm transition hover:opacity-90 active:scale-98 disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? "追加中…" : "候補に追加する"}
+              {submitting ? "保存中…" : mode === "add" ? "候補に追加する" : "変更を保存する"}
             </button>
           </div>
         </form>
@@ -345,44 +427,78 @@ type VoteView =
   | { kind: "voting"; checked: boolean; disabled: boolean; onToggle: () => void }
   | { kind: "result"; count: number; total: number; isTop: boolean; mine: boolean };
 
+/** 「日程に採用」の表示用データ。null なら、そのカードには採用ボタンを出さない */
+type AdoptView = {
+  open: boolean;
+  dayOptions: Array<{ value: number; label: string }>;
+  day: number;
+  busy: boolean;
+  error: string | null;
+  onOpen: () => void;
+  onChangeDay: (day: number) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
 function SpotCard({
   spot,
   adder,
   isMyself,
   myPreference,
+  preferenceSummary,
+  insight,
+  memberById,
+  currentUserId,
   preferenceBusy,
   archiveBusy,
   vote,
+  adopt,
   onSelectPreference,
+  onEdit,
   onArchive,
 }: {
   spot: Spot;
   adder: TripMember | null;
   isMyself: boolean;
   myPreference: SpotPreference | null;
+  preferenceSummary: { must: number; want: number; either: number };
+  insight: SpotPreferenceInsight | null;
+  memberById: Map<string, TripMember>;
+  currentUserId: string;
   preferenceBusy: boolean;
   archiveBusy: boolean;
   vote: VoteView;
+  adopt: AdoptView | null;
   onSelectPreference: (preference: SpotPreference) => void;
+  onEdit?: () => void;
   onArchive: () => void;
 }) {
   const link = parseHttpUrl(spot.url);
   const adderName = isMyself ? "あなた" : (adder?.display_name ?? "不明なメンバー");
 
   return (
-    <li className="rounded-2xl border border-paper-line bg-white/70 p-4 shadow-2xs">
+    <li
+      id={`spot-card-${spot.id}`}
+      className="scroll-mt-24 rounded-2xl border border-paper-line bg-white/75 p-4 shadow-2xs"
+    >
       {/* タイトル・カテゴリ */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h4 className="min-w-0 break-words font-display text-base font-semibold text-ink">
           {spot.title}
         </h4>
         {spot.category && (
-          <span className="shrink-0 rounded-full bg-teal-soft/80 px-2.5 py-0.5 text-[11px] sm:text-xs text-ink-text/70">
+          <span className="shrink-0 rounded-full bg-teal-soft/80 px-2.5 py-0.5 text-xs text-ink-text/75">
             {CATEGORY_LABELS[spot.category]}
           </span>
         )}
+        {spot.lat != null && spot.lng != null && (
+          <span className="shrink-0 rounded-full border border-paper-line bg-paper px-2 py-0.5 text-xs text-ink-text/70">
+            <Icon name="pin" className="mr-0.5 inline h-3 w-3 align-[-1px]" />地図あり
+          </span>
+        )}
+        {insight?.isMinorityMust && <MinorityMustBadge />}
         {vote.kind === "result" && vote.isTop && (
-          <span className="shrink-0 rounded-full bg-amber/20 px-2.5 py-0.5 text-[11px] sm:text-xs font-medium text-amber-dark">
+          <span className="shrink-0 rounded-full bg-amber/20 px-2.5 py-0.5 text-xs font-medium text-amber-dark">
             最多票
           </span>
         )}
@@ -417,14 +533,34 @@ function SpotCard({
         <span className="truncate">{adderName}が登録</span>
       </div>
 
-      {/* 自分の希望(投票とは別) */}
+      {/* 自分の希望(投票とは別) ＋ 全員の希望集計 */}
       <div className="mt-3.5 border-t border-paper-line/70 pt-3">
-        <p className="mb-1.5 flex items-center justify-between text-xs font-semibold text-ink-text/70">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-ink-text/75">
           <span>あなたの希望</span>
-          {myPreference === null && (
-            <span className="font-normal text-ink-text/50">未設定</span>
-          )}
-        </p>
+          <div className="flex flex-wrap items-center gap-2 font-normal text-ink-text/65">
+            {preferenceSummary.must > 0 && (
+              <span className="rounded-full bg-amber/20 px-2 py-0.5 text-xs font-medium text-amber-dark">
+                絶対行きたい {preferenceSummary.must}人
+              </span>
+            )}
+            {preferenceSummary.want > 0 && (
+              <span className="rounded-full bg-teal-soft px-2 py-0.5 text-xs font-medium text-teal">
+                行きたい {preferenceSummary.want}人
+              </span>
+            )}
+            {preferenceSummary.either > 0 && (
+              <span className="rounded-full bg-paper-line/40 px-2 py-0.5 text-xs text-ink-text/70">
+                どちらでも {preferenceSummary.either}人
+              </span>
+            )}
+            {myPreference === null &&
+              preferenceSummary.must === 0 &&
+              preferenceSummary.want === 0 &&
+              preferenceSummary.either === 0 && (
+                <span className="text-ink-text/50">未設定</span>
+              )}
+          </div>
+        </div>
         <div
           role="radiogroup"
           aria-label={`${spot.title}への希望`}
@@ -454,6 +590,10 @@ function SpotCard({
           })}
         </div>
       </div>
+
+      {insight && (
+        <MemberPreferenceList insight={insight} memberById={memberById} currentUserId={currentUserId} />
+      )}
 
       {/* 投票(期間中はチェック、終了後は結果) */}
       {vote.kind === "voting" && (
@@ -491,18 +631,86 @@ function SpotCard({
               style={{ width: `${vote.total > 0 ? Math.min(100, (vote.count / vote.total) * 100) : 0}%` }}
             />
           </div>
-          {vote.mine && <p className="mt-1.5 text-xs text-teal">✓ あなたも投票しました</p>}
+          {vote.mine && <p className="mt-1.5 text-xs text-teal">あなたも投票しました</p>}
         </div>
       )}
 
-      {/* アーカイブ */}
-      <div className="mt-3 flex justify-end">
+      {/* 日程に採用(投票終了後の候補だけ) */}
+      {adopt && (
+        <div className="mt-3">
+          {adopt.open ? (
+            <div className="rounded-xl border border-paper-line bg-white/70 px-3.5 py-3">
+              <label
+                htmlFor={`adopt-day-${spot.id}`}
+                className="mb-1 block text-xs font-semibold text-ink-text/70"
+              >
+                追加する日
+              </label>
+              <select
+                id={`adopt-day-${spot.id}`}
+                value={adopt.day}
+                onChange={(e) => adopt.onChangeDay(Number(e.target.value))}
+                disabled={adopt.busy}
+                className={INPUT_CLASS}
+              >
+                {adopt.dayOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-2 text-xs text-ink-text/60">
+                選んだ日の日程に、このスポットを追加します。
+              </p>
+              {adopt.error && (
+                <p role="alert" className="mt-2 text-xs text-red-700">
+                  {adopt.error}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={adopt.onConfirm}
+                  disabled={adopt.busy}
+                  className={PRIMARY_BUTTON}
+                >
+                  {adopt.busy ? "追加中…" : "日程に追加する"}
+                </button>
+                <button
+                  type="button"
+                  onClick={adopt.onCancel}
+                  disabled={adopt.busy}
+                  className={SECONDARY_BUTTON}
+                >
+                  やめる
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" onClick={adopt.onOpen} className={`${PRIMARY_BUTTON} w-full`}>
+              日程に採用
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 編集・アーカイブ */}
+      <div className="mt-3 flex items-center justify-end gap-2">
+        {onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-ink-text/70 transition hover:bg-paper-line/40 hover:text-ink cursor-pointer"
+          >
+            編集
+          </button>
+        )}
         <button
           type="button"
           onClick={onArchive}
           disabled={archiveBusy}
           title="候補から外します (削除はされません。あとで戻せます)"
-          className="min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-medium text-ink-text/60 transition hover:bg-paper-line/40 hover:text-ink disabled:opacity-50 cursor-pointer"
+          className="min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-medium text-ink-text/65 transition hover:bg-paper-line/40 hover:text-ink disabled:opacity-50 cursor-pointer"
         >
           {archiveBusy ? "処理中…" : "アーカイブ"}
         </button>
@@ -525,16 +733,30 @@ export default function SpotsTab({
   pollVotes,
   submissions,
   onAddSpot,
+  onEditSpot,
+  near,
   onChangePreference,
   onChangeVotes,
   onArchive,
   onRestore,
+  canStartPoll = false,
+  canClosePoll = false,
+  onStartPoll,
+  onClosePoll,
+  dayOptions = [],
+  onAdoptSpot,
+  onDiscussInChat,
 }: SpotsTabProps) {
   const [showForm, setShowForm] = useState(false);
+  const [editingSpot, setEditingSpot] = useState<Spot | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   /** 保存前のチェック状態。どの投票のものかも持つ(別の投票に持ち越さないため) */
   const [draft, setDraft] = useState<{ pollId: string; ids: string[] } | null>(null);
   const [busyKeys, setBusyKeys] = useState<string[]>([]);
+  /** 投票の開始・終了の確認表示を出しているとき、どちらか */
+  const [confirmingPoll, setConfirmingPoll] = useState<"start" | "close" | null>(null);
+  /** 「日程に採用」の日程選択を開いている候補と、選んでいる日 */
+  const [adopting, setAdopting] = useState<{ spotId: string; day: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const closeForm = useCallback(() => setShowForm(false), []);
@@ -563,11 +785,25 @@ export default function SpotsTab({
   const candidateIds = new Set(candidates.map((s) => s.id));
 
   const memberById = new Map(members.map((m) => [m.user_id, m]));
+  // メンバーごとの希望と「少数派のMust」(表示用。採用は必ず手動)
+  const preferenceInsights = buildPreferenceInsights(
+    spots.map((x) => x.id),
+    preferences,
+    members.map((m) => m.user_id)
+  );
+  const minorityMustSpots = candidates.filter((x) => preferenceInsights.get(x.id)?.isMinorityMust);
+  function showSpotCard(spotId: string) {
+    document.getElementById(`spot-card-${spotId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 
-  /* ---- 自分の希望 ---- */
+  /* ---- 自分の希望 & 全員の希望集計 ---- */
   const myPreferenceBySpot = new Map<string, SpotPreference>();
+  const prefSummaryBySpot = new Map<string, { must: number; want: number; either: number }>();
   for (const p of preferences) {
     if (p.user_id === currentUserId) myPreferenceBySpot.set(p.spot_id, p.preference);
+    const curr = prefSummaryBySpot.get(p.spot_id) ?? { must: 0, want: 0, either: 0 };
+    curr[p.preference]++;
+    prefSummaryBySpot.set(p.spot_id, curr);
   }
 
   /* ---- 投票 ---- */
@@ -612,6 +848,26 @@ export default function SpotsTab({
     if (ok) setDraft(null);
   }
 
+  async function startPoll() {
+    if (!onStartPoll) return;
+    await run("poll:start", onStartPoll);
+    setConfirmingPoll(null);
+  }
+
+  async function adoptSpot(spotId: string, day: number) {
+    const key = `adopt:${spotId}`;
+    if (!onAdoptSpot || isBusy(key)) return;
+    const ok = await run(key, () => onAdoptSpot(spotId, day));
+    // 失敗したときは日程選択を開いたままにして、選び直せるようにする
+    if (ok) setAdopting(null);
+  }
+
+  async function closePoll() {
+    if (!onClosePoll) return;
+    await run("poll:close", onClosePoll);
+    setConfirmingPoll(null);
+  }
+
   // アーカイブしたスポットのチェックは、保存前の状態からも外す(復元しても戻らない)
   async function archiveSpot(spotId: string) {
     const ok = await run(`archive:${spotId}`, () => onArchive(spotId));
@@ -641,6 +897,34 @@ export default function SpotsTab({
     ? [...candidates].sort((a, b) => countOf(b.id) - countOf(a.id) || byCreatedAt(a, b))
     : candidates;
 
+  // 日程に採用できるのは、投票が終了していて、候補(candidate)のスポットだけ。
+  // 投票者が0人でも、終了後なら採用できる
+  const canAdopt = isClosed && !!onAdoptSpot && dayOptions.length > 0;
+
+  function adoptViewFor(spot: Spot): AdoptView | null {
+    if (!canAdopt || spot.status !== "candidate") return null;
+    const open = adopting?.spotId === spot.id;
+    // 日の候補が変わって、選んでいた日がなくなったときは、先頭の日にする
+    const day =
+      adopting && dayOptions.some((option) => option.value === adopting.day)
+        ? adopting.day
+        : dayOptions[0].value;
+    return {
+      open,
+      dayOptions,
+      day,
+      busy: isBusy(`adopt:${spot.id}`),
+      error: open ? error : null,
+      onOpen: () => {
+        setError(null);
+        setAdopting({ spotId: spot.id, day: dayOptions[0].value });
+      },
+      onChangeDay: (nextDay) => setAdopting({ spotId: spot.id, day: nextDay }),
+      onConfirm: () => void adoptSpot(spot.id, day),
+      onCancel: () => setAdopting(null),
+    };
+  }
+
   function voteViewFor(spot: Spot): VoteView {
     if (isVoting && canVote) {
       return {
@@ -668,7 +952,7 @@ export default function SpotsTab({
       type="button"
       onClick={saveVotes}
       disabled={(hasSubmitted && !hasUnsavedVotes) || isBusy("vote")}
-      className="min-h-[46px] w-full rounded-xl bg-amber px-5 py-2.5 text-sm font-bold text-ink shadow-xs transition hover:opacity-90 active:scale-98 disabled:opacity-50 cursor-pointer"
+      className="min-h-[46px] w-full rounded-xl bg-amber px-5 py-2.5 text-sm font-bold text-on-amber shadow-xs transition hover:opacity-90 active:scale-98 disabled:opacity-50 cursor-pointer"
     >
       {isBusy("vote")
         ? "保存中…"
@@ -697,6 +981,102 @@ export default function SpotsTab({
       ? new Date(poll.ended_at).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })
       : null;
 
+  /* ---- 投票の開始・終了ボタン ---- */
+  // 開始: 進行中でないとき(投票なし・終了後)に出す。候補が0件のときは押せない
+  const startBusy = isBusy("poll:start");
+  const startPollControl =
+    canStartPoll && onStartPoll && !isVoting ? (
+      <div className="mt-3">
+        {confirmingPoll === "start" && isClosed ? (
+          <div className="rounded-xl border border-paper-line bg-white/70 px-3.5 py-3">
+            <p className="text-sm text-ink-text/80">
+              新しい投票を始めると、前回の投票結果はこの画面に表示されなくなります。過去のデータは削除されません。
+            </p>
+            <p className="mt-1 text-xs text-ink-text/60">
+              投票を始めた時点の旅行メンバー全員が、参加メンバーになります。
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void startPoll()}
+                disabled={startBusy}
+                className={PRIMARY_BUTTON}
+              >
+                {startBusy ? "開始中…" : "新しい投票を始める"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingPoll(null)}
+                disabled={startBusy}
+                className={SECONDARY_BUTTON}
+              >
+                やめる
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => (isClosed ? setConfirmingPoll("start") : void startPoll())}
+            disabled={candidates.length === 0 || startBusy}
+            className={PRIMARY_BUTTON}
+          >
+            {startBusy ? "開始中…" : isClosed ? "新しい投票を始める" : "投票を始める"}
+          </button>
+        )}
+        {candidates.length === 0 && (
+          <p className="mt-2 text-xs text-ink-text/60">
+            候補を追加すると、投票を始められます。
+          </p>
+        )}
+      </div>
+    ) : null;
+
+  // 終了: 進行中の投票があり、開始者またはownerのときだけ出す
+  const closeBusy = isBusy("poll:close");
+  const closePollControl =
+    canClosePoll && onClosePoll && isVoting ? (
+      <div className="mt-4 border-t border-amber/40 pt-3">
+        {confirmingPoll === "close" ? (
+          <div className="rounded-xl border border-paper-line bg-white/70 px-3.5 py-3">
+            <p className="text-sm text-ink-text/80">
+              投票を終了します。まだ保存(提出)していない選択内容は、保存されません。
+            </p>
+            <p className="mt-1 text-xs text-ink-text/60">
+              終了すると、全員の投票内容と結果が表示されます。この画面から終了を取り消すことはできません。
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void closePoll()}
+                disabled={closeBusy}
+                className={PRIMARY_BUTTON}
+              >
+                {closeBusy ? "終了中…" : "投票を終了する"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingPoll(null)}
+                disabled={closeBusy}
+                className={SECONDARY_BUTTON}
+              >
+                やめる
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmingPoll("close")}
+            disabled={closeBusy}
+            className={SECONDARY_BUTTON}
+          >
+            投票を終了する
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
     <div className="space-y-6 sm:space-y-8">
       {/* ヘッダー */}
@@ -710,7 +1090,7 @@ export default function SpotsTab({
         <button
           type="button"
           onClick={() => setShowForm(true)}
-          className="min-h-[44px] shrink-0 rounded-xl bg-amber px-4 py-2 text-sm font-bold text-ink shadow-xs transition hover:opacity-90 active:scale-95 cursor-pointer"
+          className="min-h-[44px] shrink-0 rounded-xl bg-amber px-4 py-2 text-sm font-bold text-on-amber shadow-xs transition hover:opacity-90 active:scale-95 cursor-pointer"
         >
           ＋ 候補を追加
         </button>
@@ -724,9 +1104,12 @@ export default function SpotsTab({
 
       {/* 投票の状態 */}
       {poll === null && (
-        <p className="rounded-xl border border-dashed border-paper-line px-4 py-3 text-xs sm:text-sm text-ink-text/60">
-          投票はまだ始まっていません。投票が始まると、ここでチェックして投票できます。
-        </p>
+        <div>
+          <p className="rounded-xl border border-dashed border-paper-line px-4 py-3 text-xs sm:text-sm text-ink-text/60">
+            投票はまだ始まっていません。投票が始まると、ここでチェックして投票できます。
+          </p>
+          {startPollControl}
+        </div>
       )}
 
       {isVoting && (
@@ -735,7 +1118,7 @@ export default function SpotsTab({
           className="rounded-2xl border border-amber/60 bg-amber/10 p-4"
         >
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-amber px-2.5 py-0.5 text-xs font-bold text-ink">
+            <span className="rounded-full bg-amber px-2.5 py-0.5 text-xs font-bold text-on-amber">
               投票受付中
             </span>
             {canVote && (
@@ -764,13 +1147,14 @@ export default function SpotsTab({
               この投票の参加メンバーではないため、投票できません。
             </p>
           )}
+          {closePollControl}
         </section>
       )}
 
       {isClosed && (
         <section aria-label="投票終了" className="rounded-2xl border border-ink/20 bg-teal-soft/60 p-4">
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-ink px-2.5 py-0.5 text-xs font-bold text-paper">
+            <span className="rounded-full bg-bar px-2.5 py-0.5 text-xs font-bold text-on-bar">
               投票終了
             </span>
             {endedDate && <span className="text-xs text-ink-text/70">{endedDate} に終了</span>}
@@ -802,8 +1186,18 @@ export default function SpotsTab({
               chipClass="border border-paper-line bg-white"
             />
           </div>
+          {startPollControl}
         </section>
       )}
+
+      <MinorityMustPanel
+        items={minorityMustSpots}
+        insights={preferenceInsights}
+        memberById={memberById}
+        currentUserId={currentUserId}
+        onShowSpot={showSpotCard}
+        onDiscuss={onDiscussInChat}
+      />
 
       {/* 候補一覧 */}
       <section aria-label="候補スポット一覧">
@@ -819,11 +1213,21 @@ export default function SpotsTab({
               adder={memberById.get(spot.added_by) ?? null}
               isMyself={spot.added_by === currentUserId}
               myPreference={myPreferenceBySpot.get(spot.id) ?? null}
+              preferenceSummary={prefSummaryBySpot.get(spot.id) ?? { must: 0, want: 0, either: 0 }}
+              insight={preferenceInsights.get(spot.id) ?? null}
+              memberById={memberById}
+              currentUserId={currentUserId}
               preferenceBusy={isBusy(`pref:${spot.id}`)}
               archiveBusy={isBusy(`archive:${spot.id}`)}
               vote={voteViewFor(spot)}
+              adopt={adoptViewFor(spot)}
               onSelectPreference={(preference) =>
                 void run(`pref:${spot.id}`, () => onChangePreference(spot.id, preference))
+              }
+              onEdit={
+                onEditSpot && spot.added_by === currentUserId
+                  ? () => setEditingSpot(spot)
+                  : undefined
               }
               onArchive={() => void archiveSpot(spot.id)}
             />
@@ -853,12 +1257,15 @@ export default function SpotsTab({
                 key={spot.id}
                 className="flex items-center gap-2 rounded-xl border border-paper-line bg-white/50 px-3.5 py-2.5"
               >
+                <span className="shrink-0 rounded-full bg-teal px-2.5 py-0.5 text-xs font-bold text-on-teal">
+                  採用済み
+                </span>
                 <span className="min-w-0 flex-1 truncate text-sm text-ink-text">{spot.title}</span>
                 {isClosed && countOf(spot.id) > 0 && (
                   <span className="shrink-0 text-xs text-ink-text/60">{countOf(spot.id)}票</span>
                 )}
                 {spot.category && (
-                  <span className="shrink-0 rounded-full bg-teal-soft/80 px-2.5 py-0.5 text-[11px] sm:text-xs text-ink-text/70">
+                  <span className="shrink-0 rounded-full bg-teal-soft/80 px-2.5 py-0.5 text-xs text-ink-text/70">
                     {CATEGORY_LABELS[spot.category]}
                   </span>
                 )}
@@ -893,19 +1300,19 @@ export default function SpotsTab({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm text-ink-text/60">{spot.title}</p>
                     {isClosed && countOf(spot.id) > 0 && (
-                      <p className="text-[11px] text-ink-text/50">
+                      <p className="text-xs text-ink-text/60">
                         投票結果: {countOf(spot.id)}票 (参加{participants.length}人中)
                       </p>
                     )}
                     {spot.category && (
-                      <p className="text-[11px] text-ink-text/40">{CATEGORY_LABELS[spot.category]}</p>
+                      <p className="text-xs text-ink-text/50">{CATEGORY_LABELS[spot.category]}</p>
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={() => void run(`restore:${spot.id}`, () => onRestore(spot.id))}
                     disabled={isBusy(`restore:${spot.id}`)}
-                    className="min-h-[40px] shrink-0 rounded-lg border border-paper-line bg-white px-3 py-1.5 text-xs font-medium text-ink transition hover:border-teal hover:text-teal disabled:opacity-50 cursor-pointer"
+                    className="min-h-[44px] shrink-0 rounded-lg border border-paper-line bg-white px-3 py-1.5 text-xs font-medium text-ink transition hover:border-teal hover:text-teal disabled:opacity-50 cursor-pointer"
                   >
                     {isBusy(`restore:${spot.id}`) ? "処理中…" : "候補に戻す"}
                   </button>
@@ -922,7 +1329,16 @@ export default function SpotsTab({
       </section>
 
       {showForm && (
-        <AddSpotModal onClose={closeForm} onSubmit={onAddSpot} />
+        <SpotFormModal mode="add" near={near} onClose={closeForm} onSubmit={onAddSpot} />
+      )}
+      {editingSpot && onEditSpot && (
+        <SpotFormModal
+          mode="edit"
+          initialSpot={editingSpot}
+          near={near}
+          onClose={() => setEditingSpot(null)}
+          onSubmit={(input) => onEditSpot(editingSpot.id, input)}
+        />
       )}
     </div>
   );

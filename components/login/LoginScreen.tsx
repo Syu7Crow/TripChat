@@ -38,11 +38,11 @@ export default function LoginScreen() {
   return (
     <main className="flex min-h-screen flex-col bg-paper">
       {/* 上部ヘッダー（シンプル＆モダン） */}
-      <header className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-ink px-5 py-8 sm:px-8 sm:py-10 text-paper md:px-12 shadow-xs">
+      <header className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-bar px-5 py-8 sm:px-8 sm:py-10 text-on-bar md:px-12 shadow-xs">
         <div className="mx-auto max-w-md">
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-xs text-paper/70 transition hover:text-paper mb-2"
+            className="inline-flex items-center gap-1 text-xs text-on-bar/70 transition hover:text-on-bar mb-2"
           >
             <span>←</span>
             <span>ホームへ戻る</span>
@@ -50,8 +50,8 @@ export default function LoginScreen() {
           <h1 className="font-display text-3xl sm:text-4xl text-amber font-bold tracking-tight">
             Tripchat
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-paper/80">
-            旅行の計画をこれひとつで完結する旅のしおり
+          <p className="mt-1 text-xs sm:text-sm text-on-bar/85">
+            みんなの「行きたい」を、納得できる旅行計画に。
           </p>
         </div>
       </header>
