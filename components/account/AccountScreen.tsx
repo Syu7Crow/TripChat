@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
 import { formatAccountLabel } from "@/lib/auth-utils";
 import AuthForms from "./AuthForms";
+import AppearanceSettings from "@/components/theme/AppearanceSettings";
 
 export default function AccountScreen() {
   const supabase = createClient();
@@ -23,8 +24,8 @@ export default function AccountScreen() {
 
   return (
     <main className="min-h-screen bg-paper pb-10">
-      <section className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-ink px-5 py-8 sm:px-8 sm:py-10 text-paper md:px-12 shadow-xs">
-        <Link href="/" className="inline-flex items-center gap-1 text-xs sm:text-sm text-paper/70 transition hover:text-paper">
+      <section className="rounded-b-[2rem] sm:rounded-b-[2.5rem] bg-bar px-5 py-8 sm:px-8 sm:py-10 text-on-bar md:px-12 shadow-xs">
+        <Link href="/" className="inline-flex items-center gap-1 text-xs sm:text-sm text-on-bar/70 transition hover:text-on-bar">
           <span>←</span>
           <span>ホーム</span>
         </Link>
@@ -54,6 +55,10 @@ export default function AccountScreen() {
             <AuthForms redirectPath="/" />
           </>
         )}
+
+        <div className="mt-6 rounded-2xl border border-paper-line bg-white/70 px-5 py-5 shadow-2xs">
+          <AppearanceSettings scope="app" />
+        </div>
       </section>
     </main>
   );

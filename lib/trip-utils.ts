@@ -137,6 +137,26 @@ export function computeDayNumbers(
   return Array.from({ length: total }, (_, i) => i + 1);
 }
 
+const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"];
+
+/**
+ * 日程ピル・見出し用に、日目と日付を分けて返す。
+ * 旅行の開始日が未設定のときは日付(short/long)が null。
+ */
+export function formatDayParts(
+  trip: TripInfo | null,
+  dayNumber: number
+): { dayLabel: string; short: string | null; long: string | null } {
+  const dayLabel = `${dayNumber}日目`;
+  if (!trip?.start_date) return { dayLabel, short: null, long: null };
+  const date = parseLocalDate(trip.start_date);
+  date.setDate(date.getDate() + (dayNumber - 1));
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  const w = WEEKDAYS_JA[date.getDay()];
+  return { dayLabel, short: `${m}/${d}(${w})`, long: `${m}月${d}日(${w})` };
+}
+
 export function formatDayLabel(trip: TripInfo | null, dayNumber: number): string {
   if (trip?.start_date) {
     const date = parseLocalDate(trip.start_date);

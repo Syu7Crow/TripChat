@@ -23,13 +23,20 @@ import {
 } from "@/lib/ai-privacy";
 import Avatar from "./Avatar";
 import AvatarCropper from "./AvatarCropper";
+import AppearanceSettings from "@/components/theme/AppearanceSettings";
+
+/** 「その他」の各画面で、必要な項目だけを表示するための区分(省略時はすべて表示) */
+export type SettingsSection = "all" | "trip" | "account" | "privacy" | "appearance";
 
 export default function SettingsTab({
   trip,
+  section = "all",
   onProfileSaved,
   onTripUpdated,
 }: {
   trip?: TripInfo | null;
+  /** 表示する項目の区分。省略時はすべて */
+  section?: SettingsSection;
   /** 名前・アイコンを保存した後に呼ばれる(旅行画面のメンバー表示を最新にするため) */
   onProfileSaved?: () => void | Promise<void>;
   /** 旅行情報(タイトル等)を更新した後に呼ばれる */
@@ -44,9 +51,12 @@ export default function SettingsTab({
   const [savingTripTitle, setSavingTripTitle] = useState(false);
   const [tripTitleMsg, setTripTitleMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  useEffect(() => {
+  // 旅行側のタイトルが更新されたら入力欄にも反映する(描画中に前回値と比較して同期)
+  const [syncedTripTitle, setSyncedTripTitle] = useState(trip?.title);
+  if (trip?.title !== syncedTripTitle) {
+    setSyncedTripTitle(trip?.title);
     if (trip?.title) setTripTitleInput(trip.title);
-  }, [trip?.title]);
+  }
 
   // AIプライバシー設定
   const [aiPrivacy, setAiPrivacy] = useState<AiPrivacySettings>(() =>
@@ -54,11 +64,12 @@ export default function SettingsTab({
   );
   const [privacySavedMsg, setPrivacySavedMsg] = useState(false);
 
-  useEffect(() => {
-    if (trip?.id) {
-      setAiPrivacy(loadAiPrivacySettings(trip.id));
-    }
-  }, [trip?.id]);
+  // 表示する旅行が切り替わったら、その旅行のAIプライバシー設定を読み直す
+  const [aiPrivacyTripId, setAiPrivacyTripId] = useState(trip?.id);
+  if (trip?.id !== aiPrivacyTripId) {
+    setAiPrivacyTripId(trip?.id);
+    if (trip?.id) setAiPrivacy(loadAiPrivacySettings(trip.id));
+  }
 
   function handleTogglePrivacy(key: keyof AiPrivacySettings) {
     if (!trip) return;
@@ -307,10 +318,12 @@ export default function SettingsTab({
     return <p className="text-sm text-ink-text/50">読み込み中…</p>;
   }
 
+  const show = (target: Exclude<SettingsSection, "all">) => section === "all" || section === target;
+
   return (
-    <div className="max-w-sm space-y-8">
+    <div className={section === "all" ? "max-w-sm space-y-8" : "w-full max-w-lg space-y-8"}>
       {/* 旅行タイトルの変更 */}
-      {trip && (
+      {trip && show("trip") && (
         <div className="border-b border-paper-line pb-8">
           <h3 className="font-display text-lg text-ink">旅行タイトル</h3>
           <p className="mt-1 text-sm text-ink-text/60">
@@ -326,7 +339,7 @@ export default function SettingsTab({
             <button
               type="submit"
               disabled={savingTripTitle || !tripTitleInput.trim() || tripTitleInput === trip.title}
-              className="rounded-xl bg-teal px-4 py-2 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40 cursor-pointer active:scale-95"
+              className="rounded-xl bg-teal px-4 py-2 text-sm font-bold text-on-teal transition hover:opacity-90 disabled:opacity-40 cursor-pointer active:scale-95"
             >
               {savingTripTitle ? "保存中…" : "変更"}
             </button>
@@ -344,15 +357,15 @@ export default function SettingsTab({
       )}
 
       {/* AIプライバシー・セキュリティ設定 */}
-      {trip && (
+      {trip && show("privacy") && (
         <div className="border-b border-paper-line pb-8">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-lg text-ink flex items-center gap-1.5">
-              <span>🛡️ AIプライバシー・セキュリティ</span>
+              <span>AIプライバシー・セキュリティ</span>
             </h3>
             {privacySavedMsg && (
               <span className="text-xs text-teal font-bold animate-in fade-in">
-                ✓ 保存しました
+                保存しました
               </span>
             )}
           </div>
@@ -409,6 +422,8 @@ export default function SettingsTab({
         </div>
       )}
 
+      {show("account") && (
+      <>
       <div>
         <h3 className="font-display text-lg text-ink">表示名</h3>
         <p className="mt-1 text-sm text-ink-text/60">
@@ -423,7 +438,7 @@ export default function SettingsTab({
           <button
             type="submit"
             disabled={saving || !displayName.trim()}
-            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
+            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
           >
             {saving ? "保存中…" : "保存"}
           </button>
@@ -455,7 +470,7 @@ export default function SettingsTab({
               photoReady && avatarReady ? "cursor-pointer hover:bg-paper-line/30" : "cursor-not-allowed opacity-50"
             }`}
           >
-            📷 写真を選ぶ
+            写真を選ぶ
             <input
               type="file"
               accept="image/*"
@@ -544,7 +559,7 @@ export default function SettingsTab({
           <button
             onClick={handleSaveAvatar}
             disabled={savingAvatar || !avatarDirty || !avatarReady}
-            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
+            className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95"
           >
             {savingAvatar ? "保存中…" : "このアイコンで保存"}
           </button>
@@ -571,6 +586,16 @@ export default function SettingsTab({
         )}
       </div>
 
+      </>
+      )}
+
+      {trip && show("appearance") && (
+        <div className="border-t border-paper-line pt-6">
+          <AppearanceSettings scope="trip" tripId={trip.id} />
+        </div>
+      )}
+
+      {show("account") && (
       <div className="border-t border-paper-line pt-6">
         <h3 className="font-display text-lg text-ink">ログイン状態</h3>
         {isAnonymous ? (
@@ -597,6 +622,7 @@ export default function SettingsTab({
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

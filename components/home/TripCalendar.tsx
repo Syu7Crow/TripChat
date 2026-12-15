@@ -194,7 +194,7 @@ export default function TripCalendar({ trips }: { trips: Trip[] }) {
                       <span
                         className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
                           isToday
-                            ? "bg-ink font-bold text-paper"
+                            ? "bg-bar font-bold text-on-bar"
                             : !inMonth
                               ? "text-ink-text/25"
                               : di === 0

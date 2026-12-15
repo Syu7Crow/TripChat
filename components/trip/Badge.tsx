@@ -7,7 +7,7 @@ export default function Badge({ count, className = "" }: { count: number; classN
     <span
       role="status"
       aria-label={`未読${count}件`}
-      className={`inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}
+      className={`inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-on-solid ${className}`}
     >
       {formatBadge(count)}
     </span>

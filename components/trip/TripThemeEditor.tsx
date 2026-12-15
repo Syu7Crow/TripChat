@@ -140,7 +140,7 @@ export default function TripThemeEditor({
         <button
           onClick={handleSave}
           disabled={saving || !dirty}
-          className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"
+          className="rounded-lg bg-amber px-4 py-2 text-sm font-medium text-on-amber disabled:opacity-50"
         >
           {saving ? "保存中…" : "この色で保存"}
         </button>

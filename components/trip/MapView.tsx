@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MapContainer,
@@ -25,6 +26,14 @@ type Spot = {
   title: string;
   lat: number;
   lng: number;
+};
+
+export type CandidateMapSpot = {
+  id: string;
+  title: string;
+  lat: number;
+  lng: number;
+  memo?: string | null;
 };
 
 // 背景地図: MapTiler Streets(キーがあるとき) / OpenStreetMap標準(キーが無いとき)
@@ -63,6 +72,15 @@ const CATEGORY_COLORS: Record<string, string> = {
   convenience: "#00897b", // ティール
   all: "#e69a35", // アンバー
 };
+
+function candidateMarkerIcon() {
+  return L.divIcon({
+    className: "",
+    html: `<div style="background:#e69a35;color:#17222c;width:28px;height:28px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;border:2.5px solid white;box-shadow:0 2px 6px rgba(0,0,0,.35)">★</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+}
 
 function categoryIcon(category: string, iconChar: string) {
   const bg = CATEGORY_COLORS[category] ?? "#e69a35";
@@ -172,7 +190,7 @@ function MapController({
           title="登録スポット全体を表示"
           className="absolute bottom-4 right-3 z-[1000] flex items-center gap-1.5 rounded-lg border border-paper-line bg-white/95 backdrop-blur-md px-3 py-1.5 text-xs font-medium text-ink shadow-md transition hover:bg-white active:scale-95 cursor-pointer"
         >
-          <span>🎯</span>
+          <Icon name="target" className="h-4 w-4" />
           <span>全体を表示</span>
         </button>
       )}
@@ -286,7 +304,7 @@ function SearchControlPanel({
           onSubmit={handleKeywordSubmit}
           className="flex items-center gap-1.5 rounded-xl border border-paper-line bg-white/95 backdrop-blur-md p-1.5 shadow-md"
         >
-          <span className="pl-2 text-ink-text/50 text-xs sm:text-sm">🔍</span>
+          <Icon name="search" className="ml-2 h-4 w-4 text-ink-text/50" />
           <input
             type="text"
             value={keyword}
@@ -306,7 +324,7 @@ function SearchControlPanel({
           <button
             type="submit"
             disabled={searching || !keyword.trim()}
-            className="shrink-0 rounded-lg bg-teal px-3 py-1.5 text-xs font-medium text-white shadow-xs transition hover:opacity-90 disabled:opacity-50 cursor-pointer active:scale-95"
+            className="shrink-0 rounded-lg bg-teal px-3 py-1.5 text-xs font-medium text-on-teal shadow-xs transition hover:opacity-90 disabled:opacity-50 cursor-pointer active:scale-95"
           >
             {searching ? "検索中…" : "検索"}
           </button>
@@ -322,10 +340,10 @@ function SearchControlPanel({
                 type="button"
                 onClick={() => handleCategorySelect(cat.id)}
                 disabled={searching}
-                className={`shrink-0 flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap ${
+                className={`min-h-[36px] shrink-0 flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap ${
                   isSelected
-                    ? "bg-ink text-paper"
-                    : "bg-white/90 backdrop-blur-md text-ink-text/80 hover:bg-white border border-paper-line/70"
+                    ? "bg-bar text-on-bar"
+                    : "bg-white/95 backdrop-blur-md text-ink-text/85 hover:bg-white border border-paper-line/70"
                 } disabled:opacity-50`}
               >
                 <span>{cat.icon}</span>
@@ -337,7 +355,7 @@ function SearchControlPanel({
 
         {/* 検索結果・クリアバー */}
         {(resultCount > 0 || searchNotice) && (
-          <div className="flex items-center justify-between rounded-lg bg-ink/80 backdrop-blur-md px-3 py-1.5 text-[11px] text-paper shadow-sm animate-in fade-in">
+          <div className="flex items-center justify-between rounded-lg bg-bar/85 backdrop-blur-md px-3 py-2 text-xs text-on-bar shadow-sm animate-in fade-in">
             <span>
               {searching
                 ? "探しています…"
@@ -361,26 +379,45 @@ function SearchControlPanel({
 
 export default function MapView({
   spots,
+  candidateSpots = [],
   dayNumber,
   onAddSpot,
+  onAddCandidateSpot,
   selectedSpotId,
 }: {
   spots: Spot[];
+  candidateSpots?: CandidateMapSpot[];
   dayNumber?: number;
   onAddSpot?: (name: string, lat: number, lng: number) => void;
+  onAddCandidateSpot?: (name: string, lat: number, lng: number) => Promise<void> | void;
   selectedSpotId?: string | null;
 }) {
   const [discovered, setDiscovered] = useState<DiscoveredPlace[]>([]);
   const [searching, setSearching] = useState(false);
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
+  const [addedCandidateIds, setAddedCandidateIds] = useState<Set<string>>(new Set());
+  const [layerFilter, setLayerFilter] = useState<"all" | "scheduled" | "candidates">("all");
 
   const center: [number, number] =
-    spots.length > 0 ? [spots[0].lat, spots[0].lng] : [35.681236, 139.767125]; // 東京駅
+    spots.length > 0
+      ? [spots[0].lat, spots[0].lng]
+      : candidateSpots.length > 0
+        ? [candidateSpots[0].lat, candidateSpots[0].lng]
+        : [35.681236, 139.767125]; // 東京駅
 
   function handleAdd(place: DiscoveredPlace) {
     onAddSpot?.(place.name, place.lat, place.lng);
     setAddedIds((prev) => new Set(prev).add(place.id));
   }
+
+  async function handleAddCandidate(place: DiscoveredPlace) {
+    if (!onAddCandidateSpot) return;
+    await onAddCandidateSpot(place.name, place.lat, place.lng);
+    setAddedCandidateIds((prev) => new Set(prev).add(place.id));
+  }
+
+  const showScheduled = layerFilter === "all" || layerFilter === "scheduled";
+  const showCandidates = layerFilter === "all" || layerFilter === "candidates";
 
   return (
     <div className="relative h-full w-full">
@@ -411,7 +448,7 @@ export default function MapView({
         )}
 
         {/* タイムラインに登録済みのスポット（緑の番号ピン・選択時はハイライト） */}
-        {spots.map((spot, index) => {
+        {showScheduled && spots.map((spot, index) => {
           const isSelected = spot.id === selectedSpotId;
           return (
             <Marker
@@ -423,7 +460,7 @@ export default function MapView({
               <Popup>
                 <p className="font-semibold text-sm text-ink">{spot.title}</p>
                 <p className="text-xs text-teal font-medium mt-0.5">
-                  登録済みの予定 ({index + 1}番目)
+                  日程の予定 ({index + 1}番目)
                 </p>
               </Popup>
             </Marker>
@@ -431,12 +468,28 @@ export default function MapView({
         })}
 
         {/* スポット同士を結ぶルート線 */}
-        {spots.length > 1 && (
+        {showScheduled && spots.length > 1 && (
           <Polyline
             positions={spots.map((s) => [s.lat, s.lng] as [number, number])}
             pathOptions={{ color: "#4c9a90", dashArray: "6 6" }}
           />
         )}
+
+        {/* 候補スポット（アンバーの★ピン） */}
+        {showCandidates &&
+          candidateSpots.map((c) => (
+            <Marker
+              key={`cand-${c.id}`}
+              position={[c.lat, c.lng]}
+              icon={candidateMarkerIcon()}
+            >
+              <Popup>
+                <p className="font-semibold text-sm text-ink">{c.title}</p>
+                <p className="mt-0.5 text-xs font-medium text-amber-dark"><Icon name="star" className="mr-0.5 inline h-3 w-3 align-[-1px]" />候補スポット</p>
+                {c.memo && <p className="mt-1 text-xs text-ink-text/75">{c.memo}</p>}
+              </Popup>
+            </Marker>
+          ))}
 
         {/* 周辺検索で見つかったスポット（カテゴリー色と絵文字のピン） */}
         {discovered.map((place) => {
@@ -448,24 +501,38 @@ export default function MapView({
               icon={categoryIcon(place.category, icon)}
             >
               <Popup>
-                <div className="p-0.5">
-                  <div className="flex items-center gap-1 text-[11px] font-semibold text-ink-text/60 mb-0.5">
+                <div className="p-0.5 min-w-[160px]">
+                  <div className="flex items-center gap-1 text-xs font-semibold text-ink-text/65 mb-0.5">
                     <span>{icon}</span>
                     <span>{place.categoryLabel || label}</span>
                   </div>
                   <p className="font-bold text-sm text-ink">{place.name}</p>
+                  {onAddCandidateSpot && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAddCandidate(place)}
+                      disabled={addedCandidateIds.has(place.id)}
+                      className={`mt-2 w-full min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer active:scale-95 shadow-2xs ${
+                        addedCandidateIds.has(place.id)
+                          ? "bg-teal/20 text-teal cursor-default"
+                          : "bg-amber text-on-amber hover:opacity-90"
+                      }`}
+                    >
+                      {addedCandidateIds.has(place.id) ? "候補に追加済み" : "＋ 候補に追加"}
+                    </button>
+                  )}
                   {onAddSpot && (
                     <button
                       type="button"
                       onClick={() => handleAdd(place)}
                       disabled={addedIds.has(place.id)}
-                      className={`mt-2.5 w-full rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer active:scale-95 shadow-2xs ${
+                      className={`mt-1.5 w-full min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer active:scale-95 border ${
                         addedIds.has(place.id)
-                          ? "bg-teal/20 text-teal cursor-default"
-                          : "bg-amber text-ink hover:opacity-90"
+                          ? "border-teal/30 bg-teal/10 text-teal cursor-default"
+                          : "border-paper-line bg-white text-ink hover:bg-paper"
                       }`}
                     >
-                      {addedIds.has(place.id) ? "✅ 予定に追加済み" : "＋ この日の予定に追加"}
+                      {addedIds.has(place.id) ? "予定に追加済み" : "＋ この日の予定に追加"}
                     </button>
                   )}
                 </div>
@@ -492,6 +559,35 @@ export default function MapView({
           />
         )}
       </MapContainer>
+
+      {/* 表示レイヤー切替（候補と日程を区別して表示） */}
+      {candidateSpots.length > 0 && (
+        <div
+          style={{ position: "absolute", left: 10, bottom: 34, zIndex: 1000 }}
+          className="flex items-center gap-1 rounded-xl border border-paper-line bg-white/95 p-1 shadow-md"
+        >
+          {(
+            [
+              ["all", "すべて"],
+              ["scheduled", `日程(${spots.length})`],
+              ["candidates", `候補(${candidateSpots.length})`],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setLayerFilter(key)}
+              className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                layerFilter === key
+                  ? "bg-bar text-on-bar"
+                  : "text-ink-text/75 hover:bg-paper"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* MapTiler利用規約に基づくロゴ表示 */}
       {MAPTILER_KEY && (

@@ -1,10 +1,12 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useMemo } from "react";
 import dynamic from "next/dynamic";
-import type { TimelineItem, TripInfo } from "@/lib/trip-utils";
+import type { Spot as CandidateSpot, TimelineItem, TripInfo } from "@/lib/trip-utils";
 import { formatDayLabel } from "@/lib/trip-utils";
 import { resolveTheme } from "@/lib/theme";
+import type { CandidateMapSpot } from "./MapView";
 
 const MapView = dynamic(() => import("./MapView"), {
   ssr: false,
@@ -21,7 +23,9 @@ export default function MapTab({
   dayNumbers = [],
   onSelectDay,
   dayItems,
+  candidateSpots = [],
   onAddSpot,
+  onAddCandidateSpot,
   selectedSpotId,
 }: {
   trip: TripInfo;
@@ -29,7 +33,9 @@ export default function MapTab({
   dayNumbers?: number[];
   onSelectDay?: (day: number) => void;
   dayItems: TimelineItem[];
+  candidateSpots?: CandidateSpot[];
   onAddSpot: (name: string, lat: number, lng: number) => void;
+  onAddCandidateSpot?: (name: string, lat: number, lng: number) => Promise<void> | void;
   selectedSpotId?: string | null;
 }) {
   const theme = resolveTheme(trip);
@@ -41,6 +47,17 @@ export default function MapTab({
         )
         .map((item) => ({ id: item.id, title: item.title, lat: item.lat, lng: item.lng })),
     [dayItems]
+  );
+
+  const candidates = useMemo<CandidateMapSpot[]>(
+    () =>
+      candidateSpots
+        .filter(
+          (s): s is CandidateSpot & { lat: number; lng: number } =>
+            s.status === "candidate" && s.lat !== null && s.lng !== null
+        )
+        .map((s) => ({ id: s.id, title: s.title, lat: s.lat, lng: s.lng, memo: s.memo })),
+    [candidateSpots]
   );
 
   return (
@@ -56,10 +73,10 @@ export default function MapTab({
                   key={d}
                   type="button"
                   onClick={() => onSelectDay?.(d)}
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer active:scale-95 ${
+                  className={`min-h-[36px] shrink-0 rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer active:scale-95 ${
                     isActive
                       ? "shadow-xs"
-                      : "border border-paper-line bg-white/80 text-ink-text/70 hover:bg-white"
+                      : "border border-paper-line bg-white/80 text-ink-text/75 hover:bg-white"
                   }`}
                   style={
                     isActive ? { backgroundColor: theme.bg, color: theme.sub } : undefined
@@ -70,8 +87,8 @@ export default function MapTab({
               );
             })}
           </div>
-          <span className="shrink-0 text-[11px] font-medium text-ink-text/50 whitespace-nowrap">
-            📍 {spots.length}件
+          <span className="shrink-0 text-xs font-medium text-ink-text/60 whitespace-nowrap">
+            <Icon name="pin" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{spots.length}件
           </span>
         </div>
       )}
@@ -80,17 +97,19 @@ export default function MapTab({
       <div className="relative flex-1 min-h-0 w-full overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-paper-line shadow-xs">
         <MapView
           spots={spots}
+          candidateSpots={candidates}
           dayNumber={dayNumber}
           onAddSpot={onAddSpot}
+          onAddCandidateSpot={onAddCandidateSpot}
           selectedSpotId={selectedSpotId}
         />
 
         {/* スポット未登録時のフローティングガイド */}
-        {spots.length === 0 && (
-          <div className="pointer-events-none absolute bottom-9 inset-x-4 sm:inset-x-auto sm:left-28 z-[1000] max-w-sm rounded-xl bg-ink/85 backdrop-blur-md px-3.5 py-2.5 text-xs text-paper shadow-md">
-            <p className="font-semibold text-amber">📍 この日の登録スポットはまだありません</p>
-            <p className="mt-0.5 text-[11px] text-paper/80">
-              上部の検索バーや「☕ カフェ」「🏨 ホテル・旅館」などのボタンから、周辺スポットを自由に探して追加できます。
+        {spots.length === 0 && candidates.length === 0 && (
+          <div className="pointer-events-none absolute bottom-9 inset-x-4 sm:inset-x-auto sm:left-28 z-[1000] max-w-sm rounded-xl bg-bar/90 backdrop-blur-md px-3.5 py-2.5 text-xs text-on-bar shadow-md">
+            <p className="font-semibold text-amber">この日の登録スポットはまだありません</p>
+            <p className="mt-0.5 text-xs text-on-bar/85">
+              上部の検索バーやカテゴリボタンから、周辺スポットを探して候補や予定に追加できます。
             </p>
           </div>
         )}

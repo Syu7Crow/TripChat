@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useMounted } from "@/lib/useMounted";
 import type { LatLng } from "@/lib/geocode";
 import LocationPicker, { resolveLocation, EMPTY_LOCATION, type LocationValue, type ResolveStatus } from "./LocationPicker";
 
@@ -30,7 +31,7 @@ type AddTimelineModalProps = {
   near?: LatLng | null;
 };
 
-export default function AddTimelineModal({
+function AddTimelineModalInner({
   isOpen,
   onClose,
   dayNumber: initialDayNumber,
@@ -39,7 +40,6 @@ export default function AddTimelineModal({
   adding,
   near,
 }: AddTimelineModalProps) {
-  const [mounted, setMounted] = useState(false);
   const [title, setTitle] = useState("");
   const [dayNumber, setDayNumber] = useState(initialDayNumber);
   const [startTime, setStartTime] = useState("");
@@ -53,25 +53,6 @@ export default function AddTimelineModal({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartY = useRef(0);
   const currentTranslateY = useRef(0);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) {
-      setDayNumber(initialDayNumber);
-      setTitle("");
-      setStartTime("");
-      setEndTime("");
-      setLocation(EMPTY_LOCATION);
-      setResolving(false);
-      setNote("");
-      setTranslateY(0);
-      currentTranslateY.current = 0;
-      setIsDragging(false);
-    }
-  }, [isOpen, initialDayNumber]);
 
   // モーダル表示中の背景スクロール固定
   useEffect(() => {
@@ -131,8 +112,6 @@ export default function AddTimelineModal({
     }
   }
 
-  if (!mounted || !isOpen) return null;
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim() || adding || resolving) return;
@@ -161,7 +140,7 @@ export default function AddTimelineModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/60 backdrop-blur-xs transition-opacity duration-200"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-bar/60 backdrop-blur-xs transition-opacity duration-200"
     >
       {/* 背景タップで閉じる */}
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
@@ -285,7 +264,7 @@ export default function AddTimelineModal({
             <button
               type="submit"
               disabled={adding || resolving || !title.trim()}
-              className="w-full min-h-[50px] rounded-xl bg-amber px-5 py-3 text-base font-bold text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-sm active:scale-98 flex items-center justify-center"
+              className="w-full min-h-[50px] rounded-xl bg-amber px-5 py-3 text-base font-bold text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-sm active:scale-98 flex items-center justify-center"
             >
               {resolving ? "場所を検索中…" : adding ? "追加中…" : "この予定を追加する"}
             </button>
@@ -295,4 +274,14 @@ export default function AddTimelineModal({
     </div>,
     document.body
   );
+}
+
+/**
+ * 開くたびに入力内容をリセットするため、開いている間だけ中身を描画する
+ * (閉じるとアンマウントされ、開き直すと初期状態から始まる)。
+ */
+export default function AddTimelineModal(props: AddTimelineModalProps) {
+  const mounted = useMounted();
+  if (!mounted || !props.isOpen) return null;
+  return <AddTimelineModalInner key={props.dayNumber} {...props} />;
 }

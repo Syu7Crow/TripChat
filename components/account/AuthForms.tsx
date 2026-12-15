@@ -126,7 +126,8 @@ export default function AuthForms({
 
     setSubmitting(false);
     setMessage("登録が完了しました！");
-    window.location.href = "/";
+    router.replace("/");
+    router.refresh();
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -160,7 +161,8 @@ export default function AuthForms({
       return;
     }
 
-    window.location.href = "/";
+    router.replace("/");
+    router.refresh();
   }
 
   async function handleGoogleLogin() {
@@ -196,7 +198,6 @@ export default function AuthForms({
               : "text-ink-text/60 hover:text-ink-text"
           }`}
         >
-          <span>🔐</span>
           <span>ログイン</span>
         </button>
         <button
@@ -208,7 +209,6 @@ export default function AuthForms({
               : "text-ink-text/60 hover:text-ink-text"
           }`}
         >
-          <span>✨</span>
           <span>新規登録</span>
         </button>
       </div>
@@ -294,7 +294,7 @@ export default function AuthForms({
           <button
             type="submit"
             disabled={submitting || !username.trim() || !password}
-            className="w-full min-h-[50px] rounded-xl bg-amber px-5 py-3 text-base font-bold text-ink transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-sm active:scale-98 flex items-center justify-center"
+            className="w-full min-h-[50px] rounded-xl bg-amber px-5 py-3 text-base font-bold text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-sm active:scale-98 flex items-center justify-center"
           >
             {submitting ? "処理中…" : mode === "register" ? "アカウントを作成する" : "ログインする"}
           </button>
@@ -371,7 +371,6 @@ export default function AuthForms({
             disabled={submitting || isGuestLoading}
             className="w-full min-h-[46px] rounded-xl border border-dashed border-paper-line bg-paper/60 hover:bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-ink-text/75 transition cursor-pointer active:scale-98 flex items-center justify-center gap-1.5"
           >
-            <span>👤</span>
             <span>{isGuestLoading ? "ゲストで準備中…" : "登録せずにゲストとして始める"}</span>
           </button>
           <p className="mt-1 text-center text-[11px] text-ink-text/45">

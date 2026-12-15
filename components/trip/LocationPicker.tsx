@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -188,7 +189,7 @@ export default function LocationPicker({
           type="button"
           onClick={runSearch}
           disabled={!text || searching}
-          className="min-h-[46px] shrink-0 rounded-xl bg-teal px-4 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50 cursor-pointer active:scale-95"
+          className="min-h-[46px] shrink-0 rounded-xl bg-teal px-4 text-sm font-semibold text-on-teal transition hover:opacity-90 disabled:opacity-50 cursor-pointer active:scale-95"
         >
           {searching ? "検索中…" : "検索"}
         </button>
@@ -208,7 +209,7 @@ export default function LocationPicker({
                   onClick={() => pickCandidate(c)}
                   className="block w-full rounded-xl border border-paper-line bg-white px-3 py-2 text-left transition hover:border-teal active:scale-[0.99] cursor-pointer"
                 >
-                  <span className="block text-sm font-semibold text-ink-text">📍 {c.name}</span>
+                  <span className="block text-sm font-semibold text-ink-text">{c.name}</span>
                   {c.address && c.address !== c.name && (
                     <span className="mt-0.5 block text-xs text-ink-text/60">{c.address}</span>
                   )}
@@ -228,7 +229,7 @@ export default function LocationPicker({
       {/* いま登録される場所の状態 */}
       {hasPin ? (
         <p className="mt-2 text-xs font-medium text-teal">
-          📍 登録される場所: {value.label ?? "登録済みの位置"}
+          <Icon name="pin" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />登録される場所: {value.label ?? "登録済みの位置"}
         </p>
       ) : (
         text && (
@@ -263,7 +264,7 @@ export default function LocationPicker({
           onClick={() => setMapOpen(true)}
           className="mt-2 text-xs font-semibold text-teal underline cursor-pointer"
         >
-          🗺 地図で位置を指定
+          <Icon name="map" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />地図で位置を指定
         </button>
       )}
 

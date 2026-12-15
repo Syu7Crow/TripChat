@@ -1,0 +1,110 @@
+import type { ReactElement } from "react";
+
+/**
+ * 画面で使う線画アイコン(絵文字の代わり)。外部ライブラリは使わず、必要な分だけをここに持つ。
+ * 色は親の文字色(currentColor)に従う。装飾なので読み上げ対象にはしない。
+ */
+export type IconName =
+  | "pin"
+  | "calendar"
+  | "pencil"
+  | "trash"
+  | "close"
+  | "search"
+  | "map"
+  | "target"
+  | "star"
+  | "camera"
+  | "alert"
+  | "cloud"
+  | "users"
+  | "user"
+  | "palette"
+  | "shield"
+  | "loader";
+
+const PATHS: Record<IconName, ReactElement> = {
+  pin: (
+    <>
+      <path d="M12 21s-7-6.2-7-11a7 7 0 1114 0c0 4.8-7 11-7 11z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
+    </>
+  ),
+  pencil: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="M20 20l-4.2-4.2" />
+    </>
+  ),
+  map: <path d="M9 4L3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4zM9 4v13M15 7v13" />,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2.5" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </>
+  ),
+  star: <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 17l-5.2 2.7 1-5.9L3.5 9.7l5.9-.8L12 3.5z" />,
+  camera: (
+    <>
+      <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </>
+  ),
+  alert: <path d="M12 4l9 16H3L12 4zM12 10v4M12 17.5v.01" />,
+  cloud: <path d="M7 18a4 4 0 010-8 5 5 0 019.6-1A4.5 4.5 0 0117 18H7z" />,
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3 19c0-3.3 2.7-5 6-5s6 1.7 6 5M16 5.5a3 3 0 010 5.5M18 14.5c1.8.6 3 2 3 4.5" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c0-3.9 3.1-6 7-6s7 2.1 7 6" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 3a9 9 0 100 18c1.4 0 2-1 2-2 0-1.3-1-1.7-1-3 0-1 .8-2 2-2h2.5A3.5 3.5 0 0021 10.5C21 6.4 17 3 12 3z" />
+      <circle cx="7.5" cy="11" r="0.8" />
+      <circle cx="10" cy="7" r="0.8" />
+      <circle cx="15" cy="7.5" r="0.8" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+      <path d="M9 12l2.2 2.2L15 10" />
+    </>
+  ),
+  loader: <path d="M12 3a9 9 0 019 9" />,
+};
+
+export default function Icon({ name, className = "h-4 w-4" }: { name: IconName; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}

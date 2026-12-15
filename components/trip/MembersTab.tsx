@@ -219,7 +219,7 @@ export default function MembersTab({
                     <button
                       onClick={() => handleBan(m)}
                       disabled={busy}
-                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-on-solid disabled:opacity-50"
                     >
                       {busy ? "処理中…" : "BANする"}
                     </button>
@@ -282,7 +282,7 @@ export default function MembersTab({
           onClick={copyCode}
           className="mt-2.5 w-full sm:w-auto rounded-lg border border-paper-line bg-white px-3.5 py-2 font-mono text-sm text-ink-text hover:bg-paper-line/20 active:scale-95 transition cursor-pointer text-center shadow-2xs"
         >
-          {copied ? "✅ コピーしました！" : `${inviteCode} (タップでコピー)`}
+          {copied ? "コピーしました" : `${inviteCode} (タップでコピー)`}
         </button>
       </div>
     </div>
