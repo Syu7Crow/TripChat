@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
 import AuthForms from "@/components/account/AuthForms";
 
-export default function LoginScreen() {
+export default function LoginScreen({ redirectPath = "/" }: { redirectPath?: string }) {
   const supabase = createClient();
   const router = useRouter();
   const { userId, ready } = useSupabaseUser({ autoAnonymous: false });
@@ -16,15 +16,15 @@ export default function LoginScreen() {
   // 既にログイン済みの状態でこのページに来たら、ホームへ戻す
   useEffect(() => {
     if (ready && userId) {
-      router.replace("/");
+      router.replace(redirectPath);
     }
-  }, [ready, userId, router]);
+  }, [ready, userId, router, redirectPath]);
 
   async function handleGuest() {
     setStartingGuest(true);
     const { error } = await supabase.auth.signInAnonymously();
     setStartingGuest(false);
-    if (!error) router.replace("/");
+    if (!error) router.replace(redirectPath);
   }
 
   if (!ready || userId) {
@@ -60,7 +60,7 @@ export default function LoginScreen() {
       <section className="flex-1 flex flex-col justify-center px-4 py-6 sm:py-8">
         <div className="mx-auto w-full max-w-md rounded-3xl border border-paper-line/80 bg-white p-5 sm:p-7 shadow-sm">
           <AuthForms
-            redirectPath="/"
+            redirectPath={redirectPath}
             onGuestLogin={handleGuest}
             isGuestLoading={startingGuest}
           />

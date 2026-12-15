@@ -167,6 +167,7 @@ export default function HomeScreen() {
 
     setJoinCode("");
     await loadTrips(userId);
+    router.push(`/trips/${tripId}`);
   }
 
   const createItem = (

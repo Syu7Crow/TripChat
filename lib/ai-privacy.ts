@@ -1,50 +1,51 @@
-/**
- * AIアシスタント(Gemini)に送信する情報のプライバシー・セキュリティ設定。
- * ユーザー自身が出力(送信)する情報の範囲を自由にコントロールできます。
- */
-
+/** AIに送信する情報の範囲。設定は旅行ごと・ユーザーごとにサーバー保存する。 */
 export type AiPrivacySettings = {
-  /** タイムラインの予定（スポット名・時間）を送信するか */
   shareTimeline: boolean;
-  /** 直近のグループチャット会話ログを送信するか */
   shareChat: boolean;
-  /** 旅行の日程（開始日・終了日）を送信するか */
   shareDates: boolean;
-  /** 予定のメモ欄（個人情報や持ち物等の自由記述）を秘匿・除外するか */
   maskNotes: boolean;
 };
 
+/** 初回は共有を最小限にする。明示的にONにした情報だけAIへ渡す。 */
 export const DEFAULT_AI_PRIVACY_SETTINGS: AiPrivacySettings = {
-  shareTimeline: true,
-  shareChat: true,
-  shareDates: true,
-  maskNotes: false,
+  shareTimeline: false,
+  shareChat: false,
+  shareDates: false,
+  maskNotes: true,
 };
 
-const STORAGE_PREFIX = "tripchat:ai_privacy:";
-
-export function loadAiPrivacySettings(tripId: string): AiPrivacySettings {
-  if (typeof window === "undefined") return DEFAULT_AI_PRIVACY_SETTINGS;
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${tripId}`);
-    if (!raw) return DEFAULT_AI_PRIVACY_SETTINGS;
-    const parsed = JSON.parse(raw);
-    return {
-      shareTimeline: parsed.shareTimeline ?? true,
-      shareChat: parsed.shareChat ?? true,
-      shareDates: parsed.shareDates ?? true,
-      maskNotes: parsed.maskNotes ?? false,
-    };
-  } catch {
-    return DEFAULT_AI_PRIVACY_SETTINGS;
-  }
+function normalize(value: unknown): AiPrivacySettings {
+  if (!value || typeof value !== "object") return DEFAULT_AI_PRIVACY_SETTINGS;
+  const v = value as Record<string, unknown>;
+  return {
+    shareTimeline: v.shareTimeline === true,
+    shareChat: v.shareChat === true,
+    shareDates: v.shareDates === true,
+    maskNotes: v.maskNotes !== false,
+  };
 }
 
-export function saveAiPrivacySettings(tripId: string, settings: AiPrivacySettings): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(`${STORAGE_PREFIX}${tripId}`, JSON.stringify(settings));
-  } catch (e) {
-    console.error("Failed to save AI privacy settings", e);
+export async function loadAiPrivacySettings(tripId: string): Promise<AiPrivacySettings> {
+  const response = await fetch(`/api/ai/privacy?tripId=${encodeURIComponent(tripId)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("AIプライバシー設定を読み込めませんでした。");
+  const data = await response.json();
+  return normalize(data.settings);
+}
+
+export async function saveAiPrivacySettings(
+  tripId: string,
+  settings: AiPrivacySettings
+): Promise<void> {
+  const response = await fetch("/api/ai/privacy", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tripId, settings }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || "AIプライバシー設定を保存できませんでした。");
   }
 }

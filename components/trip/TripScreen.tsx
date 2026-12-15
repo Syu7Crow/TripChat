@@ -915,141 +915,86 @@ export default function TripScreen({ tripId }: { tripId: string }) {
         isFullViewTab ? "h-[100dvh] overflow-hidden flex flex-col" : "min-h-screen pb-20 md:pb-0"
       }`}
     >
-      {/* 通常ヘッダー（タイムライン・持ち物・設定） */}
-      {!isFullViewTab && (
-        <section
-          className="rounded-b-[2rem] px-4 py-6 md:rounded-b-[2.5rem] md:px-12 md:py-10 shadow-xs"
-          style={{ backgroundColor: theme.bg, color: theme.sub }}
-        >
+      {/* 全タブ共通のコンパクトヘッダー */}
+      <header
+        className="shrink-0 rounded-b-2xl px-3.5 py-2.5 sm:px-6 md:px-12 md:py-3 shadow-xs flex items-center justify-between gap-2 z-20"
+        style={{ backgroundColor: theme.bg, color: theme.sub }}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-xs opacity-75 transition hover:opacity-100 sm:text-sm"
+            className="inline-flex shrink-0 items-center gap-1 text-xs opacity-75 transition hover:opacity-100"
+            aria-label="ホームへ戻る"
           >
             <span>←</span>
-            <span>ホーム</span>
+            <span className="hidden sm:inline">ホーム</span>
           </Link>
-          <h1
-            className="mt-2 font-display text-2xl font-bold leading-tight break-words sm:text-3xl md:text-4xl"
+          <span className="shrink-0 text-xs opacity-30">/</span>
+          <button
+            type="button"
+            onClick={openEditTitle}
+            className="group flex min-w-0 items-center gap-1.5 text-left font-display text-base font-bold transition hover:opacity-80 sm:text-lg"
             style={{ color: theme.title }}
+            title="クリックして旅行タイトルを変更"
           >
-            {trip.title}
-          </h1>
+            <span className="truncate">{trip.title}</span>
+            <Icon name="pencil" className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
+          </button>
+        </div>
 
-          <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-2 sm:gap-3">
-            <button
-              onClick={() => openOther("members", "members-section")}
-              className="flex items-center -space-x-2 rounded-full p-0.5 transition hover:opacity-90 cursor-pointer"
-              title="メンバー全員を見る"
-              aria-label="メンバー全員を見る"
-            >
-              {members.slice(0, 6).map((m) => (
-                <Avatar
-                  key={m.user_id}
-                  name={m.display_name}
-                  emoji={m.avatar_emoji}
-                  color={m.avatar_color}
-                  url={m.avatar_url}
-                  size={30}
-                  ringColor={theme.bg}
-                />
-              ))}
-              {members.length > 6 && (
-                <span
-                  className="flex h-7 w-7 items-center justify-center rounded-full border-2 bg-white/80 text-[11px] font-medium text-ink-text"
-                  style={{ borderColor: theme.bg }}
-                >
-                  +{members.length - 6}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={copyInviteCode}
-              className="rounded-lg border border-current/30 px-2.5 py-1 text-xs sm:text-sm opacity-85 transition hover:bg-current/10 cursor-pointer active:scale-95"
-            >
-              {copied ? "コピーしました！" : `招待: ${trip.invite_code}`}
-            </button>
-            <button
-              onClick={() => openOther("trip", "dates-section")}
-              className="rounded-lg border border-current/30 px-2.5 py-1 text-xs sm:text-sm opacity-85 transition hover:bg-current/10 cursor-pointer active:scale-95"
-              title="日程を変更する"
-            >
-              <Icon name="calendar" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{" "}
-              {trip.start_date
-                ? (() => {
-                    const f = (d: string) => `${parseLocalDate(d).getMonth() + 1}/${parseLocalDate(d).getDate()}`;
-                    return trip.end_date && trip.end_date !== trip.start_date
-                      ? `${f(trip.start_date)} 〜 ${f(trip.end_date)}`
-                      : f(trip.start_date);
-                  })()
-                : "日程未定"}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* スリムヘッダー（地図・チャット用: 画面全体の縦スクロールを防止して表示領域を最大化） */}
-      {isFullViewTab && (
-        <header
-          className="shrink-0 px-4 py-2.5 sm:px-6 md:px-12 md:py-3 shadow-xs flex items-center justify-between gap-3 z-20"
-          style={{ backgroundColor: theme.bg, color: theme.sub }}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1 text-xs opacity-75 transition hover:opacity-100 shrink-0"
-            >
-              <span>←</span>
-              <span className="hidden sm:inline">ホーム</span>
-            </Link>
-            <span className="opacity-30 text-xs">/</span>
-            <button
-              type="button"
-              onClick={openEditTitle}
-              className="font-display text-base sm:text-lg font-bold truncate flex items-center gap-1.5 transition hover:opacity-80 cursor-pointer text-left group"
-              style={{ color: theme.title }}
-              title="クリックして旅行タイトルを変更"
-            >
-              <span className="truncate">{trip.title}</span>
-              <Icon name="pencil" className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100 shrink-0" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => openOther("members", "members-section")}
-              className="flex items-center -space-x-1.5 rounded-full p-0.5 transition hover:opacity-90 cursor-pointer"
-              title="メンバー全員を見る"
-              aria-label="メンバー全員を見る"
-            >
-              {members.slice(0, 4).map((m) => (
-                <Avatar
-                  key={m.user_id}
-                  name={m.display_name}
-                  emoji={m.avatar_emoji}
-                  color={m.avatar_color}
-                  url={m.avatar_url}
-                  size={24}
-                  ringColor={theme.bg}
-                />
-              ))}
-              {members.length > 4 && (
-                <span
-                  className="flex h-5 w-5 items-center justify-center rounded-full border bg-white/80 text-[10px] font-medium text-ink-text"
-                  style={{ borderColor: theme.bg }}
-                >
-                  +{members.length - 4}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={copyInviteCode}
-              className="rounded-lg border border-current/30 px-2 py-0.5 text-xs opacity-85 transition hover:bg-current/10 cursor-pointer active:scale-95"
-            >
-              {copied ? "コピー済" : "招待"}
-            </button>
-          </div>
-        </header>
-      )}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => openOther("trip", "dates-section")}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-current/30 opacity-85 transition hover:bg-current/10 cursor-pointer"
+            title={trip.start_date
+              ? (() => {
+                  const f = (d: string) => `${parseLocalDate(d).getMonth() + 1}/${parseLocalDate(d).getDate()}`;
+                  return trip.end_date && trip.end_date !== trip.start_date
+                    ? `${f(trip.start_date)} 〜 ${f(trip.end_date)}`
+                    : f(trip.start_date);
+                })()
+              : "日程未定"}
+            aria-label="旅行日程を変更"
+          >
+            <Icon name="calendar" className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openOther("members", "members-section")}
+            className="flex items-center -space-x-1.5 rounded-full p-0.5 transition hover:opacity-90 cursor-pointer"
+            title="メンバー全員を見る"
+            aria-label="メンバー全員を見る"
+          >
+            {members.slice(0, 4).map((m) => (
+              <Avatar
+                key={m.user_id}
+                name={m.display_name}
+                emoji={m.avatar_emoji}
+                color={m.avatar_color}
+                url={m.avatar_url}
+                size={24}
+                ringColor={theme.bg}
+              />
+            ))}
+            {members.length > 4 && (
+              <span
+                className="flex h-5 w-5 items-center justify-center rounded-full border bg-white/80 text-[10px] font-medium text-ink-text"
+                style={{ borderColor: theme.bg }}
+              >
+                +{members.length - 4}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={copyInviteCode}
+            className="rounded-lg border border-current/30 px-2 py-1 text-xs opacity-85 transition hover:bg-current/10 cursor-pointer active:scale-95"
+            title="招待コードをコピー"
+          >
+            {copied ? "コピー済" : "招待"}
+          </button>
+        </div>
+      </header>
 
       <section
         className={`mx-auto w-full max-w-5xl ${
@@ -1169,7 +1114,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                       </p>
                     )}
                     {/* 地図と一覧: 候補・予定の位置を小さな地図で確認しながら、下の一覧で希望・投票を行う */}
-                    <div className="mb-4 h-[240px] overflow-hidden rounded-2xl border border-paper-line shadow-xs md:h-[320px]">
+                    <div className="mb-4 aspect-square w-full overflow-hidden rounded-2xl border border-paper-line shadow-xs">
                       <MapTab
                         trip={trip}
                         dayNumber={activeDay}

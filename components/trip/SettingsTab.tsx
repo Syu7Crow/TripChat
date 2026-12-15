@@ -58,26 +58,42 @@ export default function SettingsTab({
     if (trip?.title) setTripTitleInput(trip.title);
   }
 
-  // AIプライバシー設定
-  const [aiPrivacy, setAiPrivacy] = useState<AiPrivacySettings>(() =>
-    trip ? loadAiPrivacySettings(trip.id) : DEFAULT_AI_PRIVACY_SETTINGS
-  );
+  // AIプライバシー設定(サーバー保存)
+  const [aiPrivacy, setAiPrivacy] = useState<AiPrivacySettings>(DEFAULT_AI_PRIVACY_SETTINGS);
   const [privacySavedMsg, setPrivacySavedMsg] = useState(false);
+  const [privacyLoading, setPrivacyLoading] = useState(false);
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
 
-  // 表示する旅行が切り替わったら、その旅行のAIプライバシー設定を読み直す
-  const [aiPrivacyTripId, setAiPrivacyTripId] = useState(trip?.id);
-  if (trip?.id !== aiPrivacyTripId) {
-    setAiPrivacyTripId(trip?.id);
-    if (trip?.id) setAiPrivacy(loadAiPrivacySettings(trip.id));
-  }
+  useEffect(() => {
+    if (!trip?.id || !userId || section === "account" || section === "appearance" || section === "trip") return;
+    let cancelled = false;
+    setPrivacyLoading(true);
+    setPrivacyError(null);
+    loadAiPrivacySettings(trip.id)
+      .then((settings) => { if (!cancelled) setAiPrivacy(settings); })
+      .catch((error) => { if (!cancelled) setPrivacyError(error instanceof Error ? error.message : "設定を読み込めませんでした。"); })
+      .finally(() => { if (!cancelled) setPrivacyLoading(false); });
+    return () => { cancelled = true; };
+  }, [trip?.id, userId, section]);
 
-  function handleTogglePrivacy(key: keyof AiPrivacySettings) {
-    if (!trip) return;
+  async function handleTogglePrivacy(key: keyof AiPrivacySettings) {
+    if (!trip || privacySaving) return;
+    const previous = aiPrivacy;
     const updated = { ...aiPrivacy, [key]: !aiPrivacy[key] };
     setAiPrivacy(updated);
-    saveAiPrivacySettings(trip.id, updated);
-    setPrivacySavedMsg(true);
-    setTimeout(() => setPrivacySavedMsg(false), 2000);
+    setPrivacySaving(true);
+    setPrivacyError(null);
+    try {
+      await saveAiPrivacySettings(trip.id, updated);
+      setPrivacySavedMsg(true);
+      setTimeout(() => setPrivacySavedMsg(false), 2000);
+    } catch (error) {
+      setAiPrivacy(previous);
+      setPrivacyError(error instanceof Error ? error.message : "設定を保存できませんでした。");
+    } finally {
+      setPrivacySaving(false);
+    }
   }
 
   async function handleSaveTripTitleSettings(e: React.FormEvent) {
@@ -372,12 +388,16 @@ export default function SettingsTab({
           <p className="mt-1 text-xs sm:text-sm text-ink-text/60 leading-relaxed">
             AIチャット（Gemini）に相談する際、外部AIに送信する旅行情報の範囲をご自身でコントロールできます。
           </p>
+          {privacyLoading && <p className="mt-2 text-xs text-ink-text/60">設定を読み込み中…</p>}
+          {privacySaving && <p className="mt-2 text-xs text-ink-text/60">設定を保存中…</p>}
+          {privacyError && <p role="alert" className="mt-2 text-xs text-red-700">{privacyError}</p>}
 
           <div className="mt-4 space-y-3 rounded-2xl border border-paper-line bg-white/70 p-4">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={aiPrivacy.shareTimeline}
+                disabled={privacyLoading || privacySaving}
                 onChange={() => handleTogglePrivacy("shareTimeline")}
                 className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
               />
@@ -393,6 +413,7 @@ export default function SettingsTab({
               <input
                 type="checkbox"
                 checked={aiPrivacy.shareChat}
+                disabled={privacyLoading || privacySaving}
                 onChange={() => handleTogglePrivacy("shareChat")}
                 className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
               />
@@ -405,9 +426,15 @@ export default function SettingsTab({
             </label>
 
             <label className="flex items-start gap-3 cursor-pointer border-t border-paper-line/50 pt-3">
+              <input type="checkbox" checked={aiPrivacy.shareDates} disabled={privacyLoading || privacySaving} onChange={() => handleTogglePrivacy("shareDates")} className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer" />
+              <div className="text-xs"><span className="font-bold text-ink">旅行の日程を含める</span><p className="text-ink-text/60 mt-0.5">旅行の開始日・終了日をAIに共有します。</p></div>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer border-t border-paper-line/50 pt-3">
               <input
                 type="checkbox"
                 checked={aiPrivacy.maskNotes}
+                disabled={privacyLoading || privacySaving}
                 onChange={() => handleTogglePrivacy("maskNotes")}
                 className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal focus:ring-teal cursor-pointer"
               />
