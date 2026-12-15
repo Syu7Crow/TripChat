@@ -6,7 +6,6 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
 import { geocodeAddress } from "@/lib/geocode";
 import type { TimelineItem, TripInfo } from "@/lib/trip-utils";
-import { loadAiPrivacySettings } from "@/lib/ai-privacy";
 import Avatar from "./Avatar";
 import AiConsultScreen from "./AiConsultScreen";
 import { sanitizeSuggestedItems, type AiPayload, type AiSuggestedItem } from "@/lib/ai-chat";
@@ -253,60 +252,23 @@ export default function ChatTab({
     return members.find((m) => m.user_id === id)?.display_name ?? "元メンバー";
   }
 
-  // AIに相談して返答を受け取る
+  // AIに相談して返答を受け取る。旅行情報・共有設定はサーバー側で取得・判定する。
   /** AIに質問して回答を受け取る(チャットへの保存はしない)。失敗したら Error を投げる */
   async function requestAiAnswer(userQuery: string): Promise<AiPayload> {
-    const privacy = loadAiPrivacySettings(tripId);
-
-    // 直近のチャット履歴を整形（プライバシー設定に応じて送信）
-    const recentChat = privacy.shareChat
-      ? messages.slice(-6).map((m) => {
-          const ai = parseAiMessage(m.body);
-          if (ai) {
-            return { sender: "Tripchat AI", body: ai.message };
-          }
-          return { sender: memberName(m.user_id), body: m.body };
-        })
-      : [];
-
-    // タイムライン予定（プライバシー設定に応じて送信 & メモ秘匿）
-    const timelineItemsToSend = privacy.shareTimeline
-      ? timelineItems.map((item) => ({
-          day_number: item.day_number,
-          title: item.title,
-          start_time: item.start_time,
-          end_time: item.end_time,
-          note: privacy.maskNotes ? undefined : item.note,
-        }))
-      : [];
-
     let res: Response;
     try {
       res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tripId,
-          userMessage: userQuery,
-          tripContext: {
-            title: trip?.title,
-            start_date: privacy.shareDates ? trip?.start_date : undefined,
-            end_date: privacy.shareDates ? trip?.end_date : undefined,
-            timelineItems: timelineItemsToSend,
-            recentMessages: recentChat,
-          },
-        }),
+        body: JSON.stringify({ tripId, userMessage: userQuery }),
       });
     } catch {
       throw new Error("通信に失敗しました。電波の状態を確認して、もう一度お試しください。");
     }
 
-    // サーバーは、失敗の理由を { error: "..." } で返してくる。それをそのまま画面に出す
     const aiResponse = await res.json().catch(() => null);
     if (!res.ok || !aiResponse || typeof aiResponse.message !== "string") {
-      throw new Error(
-        aiResponse?.error ?? "AIの呼び出しに失敗しました。時間をおいてもう一度お試しください。"
-      );
+      throw new Error(aiResponse?.error ?? "AIの呼び出しに失敗しました。時間をおいてもう一度お試しください。");
     }
     return {
       message: aiResponse.message,

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Avatar from "./Avatar";
+import { QRCodeSVG } from "qrcode.react";
 
 export type TripMember = {
   user_id: string;
@@ -50,6 +51,9 @@ export default function MembersTab({
   const supabase = createClient();
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [showQrCode, setShowQrCode] = useState(false);
+  const [inviteMessage, setInviteMessage] = useState<string | null>(null);
 
   const [bans, setBans] = useState<BanRow[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -85,11 +89,46 @@ export default function MembersTab({
     setRefreshing(false);
   }
 
-  function copyCode() {
-    navigator.clipboard.writeText(inviteCode).then(() => {
+  function getInviteUrl() {
+    return `${window.location.origin}/invite/${encodeURIComponent(inviteCode)}`;
+  }
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(inviteCode);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setInviteMessage("コピーできませんでした。コードを選択してコピーしてください。");
+    }
+  }
+
+  async function copyInviteLink() {
+    try {
+      await navigator.clipboard.writeText(getInviteUrl());
+      setLinkCopied(true);
+      setInviteMessage(null);
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      setInviteMessage("リンクをコピーできませんでした。ブラウザの共有機能をお試しください。");
+    }
+  }
+
+  async function shareInviteLink() {
+    const url = getInviteUrl();
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "Tripchatの旅行に招待",
+          text: "このリンクから旅行に参加できます。",
+          url,
+        });
+        return;
+      } catch (shareError) {
+        if (shareError instanceof Error && shareError.name === "AbortError") return;
+      }
+    }
+    await copyInviteLink();
   }
 
   async function handleBan(member: TripMember) {
@@ -275,15 +314,65 @@ export default function MembersTab({
 
       <div className="mt-6 rounded-2xl border border-dashed border-paper-line px-4 py-4">
         <p className="text-sm font-medium text-ink-text">メンバーを招待する</p>
-        <p className="mt-1 text-xs text-ink-text/60">
-          招待コードを伝えると、ホーム画面の「招待コードで参加」から入れます。
+        <p className="mt-1 text-xs leading-relaxed text-ink-text/60">
+          招待リンクを送ると、相手はリンク先で内容を確認してから参加できます。
         </p>
-        <button
-          onClick={copyCode}
-          className="mt-2.5 w-full sm:w-auto rounded-lg border border-paper-line bg-white px-3.5 py-2 font-mono text-sm text-ink-text hover:bg-paper-line/20 active:scale-95 transition cursor-pointer text-center shadow-2xs"
-        >
-          {copied ? "コピーしました" : `${inviteCode} (タップでコピー)`}
-        </button>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={copyInviteLink}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal px-3 py-2 text-sm font-semibold text-on-teal shadow-2xs transition hover:opacity-90 active:scale-[0.98]"
+          >
+            {linkCopied ? "リンクをコピーしました" : "招待リンクをコピー"}
+          </button>
+          <button
+            type="button"
+            onClick={shareInviteLink}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-paper-line bg-white px-3 py-2 text-sm font-semibold text-ink-text transition hover:bg-paper-line/20 active:scale-[0.98]"
+          >
+            共有する
+          </button>
+        </div>
+        <div className="mt-4 border-t border-paper-line pt-3">
+          <button
+            type="button"
+            onClick={() => setShowQrCode((previous) => !previous)}
+            aria-expanded={showQrCode}
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-paper-line bg-white px-3 py-2 text-sm font-semibold text-ink-text transition hover:bg-paper-line/20 active:scale-[0.98]"
+          >
+            {showQrCode ? "QRコードを閉じる" : "QRコードを表示"}
+          </button>
+          {showQrCode && (
+            <div className="mt-3 flex flex-col items-center rounded-xl bg-white px-4 py-5">
+              <QRCodeSVG
+                value={getInviteUrl()}
+                size={220}
+                level="H"
+                includeMargin
+                title="Tripchatの旅行招待QRコード"
+              />
+              <p className="mt-3 text-sm font-semibold text-ink-text">
+                QRコードを読み取って参加
+              </p>
+              <p className="mt-1 text-center text-xs leading-relaxed text-ink-text/55">
+                読み取り後、招待ページで旅行の内容を確認してから参加できます。
+              </p>
+            </div>
+          )}
+        </div>
+        <div className="mt-4 border-t border-paper-line pt-3">
+          <p className="text-xs font-medium text-ink-text/70">招待コードで参加する場合</p>
+          <button
+            type="button"
+            onClick={copyCode}
+            className="mt-2 w-full rounded-lg border border-paper-line bg-white px-3.5 py-2.5 text-center font-mono text-sm text-ink-text shadow-2xs transition hover:bg-paper-line/20 active:scale-95 sm:w-auto"
+          >
+            {copied ? "コピーしました" : `${inviteCode} (タップでコピー)`}
+          </button>
+        </div>
+        {inviteMessage && (
+          <p role="status" className="mt-2 text-xs text-red-700">{inviteMessage}</p>
+        )}
       </div>
     </div>
   );

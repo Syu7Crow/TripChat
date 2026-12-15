@@ -126,7 +126,7 @@ export default function AuthForms({
 
     setSubmitting(false);
     setMessage("登録が完了しました！");
-    router.replace("/");
+    router.replace(redirectPath);
     router.refresh();
   }
 
@@ -161,7 +161,7 @@ export default function AuthForms({
       return;
     }
 
-    router.replace("/");
+    router.replace(redirectPath);
     router.refresh();
   }
 
