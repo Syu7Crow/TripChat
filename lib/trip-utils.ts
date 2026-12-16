@@ -96,6 +96,8 @@ export type SpotPollSubmission = {
 export type TripInfo = {
   id: string;
   title: string;
+  /** 主な地域(自由入力)。未登録の既存旅行は null */
+  region?: string | null;
   start_date: string | null;
   end_date: string | null;
   invite_code: string;
@@ -164,4 +166,50 @@ export function formatDayLabel(trip: TripInfo | null, dayNumber: number): string
     return `${dayNumber}日目 (${date.getMonth() + 1}/${date.getDate()})`;
   }
   return `${dayNumber}日目`;
+}
+
+
+/** 今日の日付を "YYYY-MM-DD"(端末のローカル時刻)で返す。日付の比較は文字列のまま行い、UTC変換によるずれを避ける */
+export function todayString(now: Date = new Date()): string {
+  return toDateString(now);
+}
+
+/**
+ * 過去の旅行か。終了日が「今日より前」のときだけ true。
+ * 開始日だけでは判定しない。終了日が無い旅行は日程未定として通常の旅行に含める。
+ */
+export function isPastTrip(trip: { end_date: string | null }, today: string = todayString()): boolean {
+  if (!trip.end_date) return false;
+  return trip.end_date.slice(0, 10) < today;
+}
+
+/** 日程の表示用(例: 8/10 〜 8/14)。開始日が無ければ「日程未定」 */
+export function formatDateRange(start: string | null, end: string | null): string {
+  if (!start) return "日程未定";
+  const fmt = (d: string) => {
+    const date = parseLocalDate(d);
+    return `${date.getMonth() + 1}/${date.getDate()}`;
+  };
+  if (!end || end === start) return fmt(start);
+  return `${fmt(start)} 〜 ${fmt(end)}`;
+}
+
+/** 過去の旅行用。年をまたいで見分けられるよう年も付ける(例: 2026/8/10 〜 8/14) */
+export function formatPastDateRange(start: string | null, end: string | null): string {
+  if (!end) return formatDateRange(start, end);
+  const e = parseLocalDate(end);
+  const endText = `${e.getFullYear()}/${e.getMonth() + 1}/${e.getDate()}`;
+  if (!start || start === end) return endText;
+  const s = parseLocalDate(start);
+  const startText =
+    s.getFullYear() === e.getFullYear()
+      ? `${s.getMonth() + 1}/${s.getDate()}`
+      : `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()}`;
+  return `${startText} 〜 ${endText}`;
+}
+
+/** 主な地域の入力を整える(前後の空白と、全角スペースだけの入力を除く)。空なら null */
+export function normalizeRegion(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").replace(/^[\s\u3000]+|[\s\u3000]+$/g, "");
+  return trimmed ? trimmed : null;
 }

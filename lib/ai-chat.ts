@@ -17,6 +17,14 @@ export type AiSuggestedItem = {
 export type AiPayload = {
   message: string;
   suggestedItems?: AiSuggestedItem[];
+  /**
+   * この回答が答えている質問メッセージ(trip_messages.id)。
+   * 質問を編集・削除したときに、対応する回答だけを正しく扱うための紐付け。
+   * 古い回答(この項目が無いもの)は紐付けなしとして、これまで通りそのまま表示する。
+   */
+  replyTo?: string;
+  /** 質問が編集されたため、編集前の質問への回答になっている */
+  outdated?: boolean;
 };
 
 /** AIが提案できる予定の最大数(長すぎる返答でチャットが埋まらないように) */
@@ -66,10 +74,10 @@ export function sanitizeSuggestedItems(value: unknown): AiSuggestedItem[] {
 }
 
 /** AIの返答テキストから { message, suggestedItems } を取り出す。JSONが崩れていても、読める範囲で救う */
-export function extractAiPayload(rawText: string): Required<AiPayload> {
+export function extractAiPayload(rawText: string): Required<Pick<AiPayload, "message" | "suggestedItems">> {
   const clean = rawText.trim();
 
-  const tryParse = (text: string): Required<AiPayload> | null => {
+  const tryParse = (text: string): Required<Pick<AiPayload, "message" | "suggestedItems">> | null => {
     try {
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed === "object" && typeof parsed.message === "string") {

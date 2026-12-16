@@ -136,7 +136,7 @@ export function useAppTheme(): ThemeContextValue {
 
 export default function ThemeProvider({ children }: { children: ReactNode }) {
   // セッションが無いときに匿名ログインを作らない(ログイン画面などで勝手にユーザーを増やさない)
-  const { userId: rawUserId, ready: authReady } = useSupabaseUser({ autoAnonymous: false });
+  const { userId: rawUserId, ready: authReady } = useSupabaseUser();
   const pathname = usePathname();
   const mounted = useSyncExternalStore(noopSubscribe, getTrue, getFalse);
 

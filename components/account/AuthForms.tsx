@@ -1,31 +1,39 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { idToInternalEmail, validateUsername } from "@/lib/auth-utils";
+import {
+  buildLoginUrl,
+  loginIdentifierToEmail,
+  validateEmail,
+  validatePassword,
+} from "@/lib/auth-utils";
+
+const inputClass =
+  "w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs";
 
 /**
- * ユーザーID / パスワード / Google の登録・ログインフォーム。
- * /login と /account の両方から利用可能。
- * ひとつの画面内でログイン・新規登録をスムーズに切り替えて操作できます。
+ * メールアドレス / パスワード / Google の、ログイン・新規登録フォーム。
+ *
+ * variant="upgrade" は、以前の匿名ログインのセッションが端末に残っている人向け。
+ * 同じユーザーIDのまま正式アカウントに切り替えるので、作った旅行・チャット・メンバー情報は失われない。
+ * (新しくログインし直すと別のユーザーになってしまうため、この表示ではログインの選択肢を出さない)
  */
 export default function AuthForms({
   redirectPath,
-  defaultMode = "login",
-  onGuestLogin,
-  isGuestLoading = false,
+  variant = "default",
 }: {
   redirectPath: string;
-  defaultMode?: "login" | "register";
-  onGuestLogin?: () => void;
-  isGuestLoading?: boolean;
+  variant?: "default" | "upgrade";
 }) {
   const supabase = createClient();
   const router = useRouter();
+  const isUpgrade = variant === "upgrade";
 
-  const [mode, setMode] = useState<"register" | "login">(defaultMode);
-  const [username, setUsername] = useState("");
+  const [mode, setMode] = useState<"register" | "login">(isUpgrade ? "register" : "login");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,300 +41,301 @@ export default function AuthForms({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Google・確認メールから戻る先は、ログインしなくても開けるログイン画面にする。
+  // (戻った時点ではまだセッションが無いので、保護されたページを直接指定すると入口で弾かれてしまう)
+  // ログイン画面がセッションを確立したあと、next の元のページへ移動する
   const redirectTo =
-    typeof window !== "undefined" ? `${window.location.origin}${redirectPath}` : undefined;
+    typeof window !== "undefined" ? `${window.location.origin}${buildLoginUrl(redirectPath)}` : undefined;
 
-  async function ensureSession() {
-    const { data } = await supabase.auth.getSession();
-    if (data.session) return data.session;
-    return null;
+  async function saveProfile(userId: string, name: string) {
+    // 表示名の保存に失敗しても、登録・ログイン自体は成功しているので画面は止めない
+    await supabase.from("profiles").upsert({ id: userId, display_name: name });
+  }
+
+  function finish() {
+    router.replace(redirectPath);
+    router.refresh();
   }
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setMessage(null);
 
-    const val = validateUsername(username);
-    if (!val.ok) {
-      setError(val.message ?? "ユーザーIDが無効です。");
-      return;
-    }
+    const email = identifier.trim().toLowerCase();
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.ok) return setError(emailCheck.message ?? "メールアドレスが正しくありません。");
+    const pwCheck = validatePassword(password);
+    if (!pwCheck.ok) return setError(pwCheck.message ?? "パスワードが正しくありません。");
 
-    if (password.length < 6) {
-      setError("パスワードは6文字以上で入力してください。");
-      return;
-    }
-
+    const name = displayName.trim() || email.split("@")[0];
     setSubmitting(true);
-    const internalEmail = idToInternalEmail(username);
-    const resolvedName = displayName.trim() || username.trim();
 
-    // 既存のセッション（匿名ゲスト）があるかチェック
-    const existingSession = await ensureSession();
-
-    if (existingSession && existingSession.user.is_anonymous) {
-      // 既存の匿名ユーザーをID・パスワードに昇格
-      const { data, error: updateError } = await supabase.auth.updateUser({
-        email: internalEmail,
-        password: password,
-        data: { display_name: resolvedName },
-      });
-
+    if (isUpgrade) {
+      // 匿名ユーザーのまま、メールとパスワードを設定する(ユーザーIDは変わらない)
+      const { error: updateError } = await supabase.auth.updateUser(
+        { email, password, data: { display_name: name } },
+        { emailRedirectTo: redirectTo }
+      );
       if (updateError) {
         setSubmitting(false);
-        if (
-          updateError.message.toLowerCase().includes("already registered") ||
-          updateError.message.toLowerCase().includes("already exists")
-        ) {
-          setError("このユーザーIDは既に使われています。別のIDを入力してください。");
-        } else {
-          setError("登録できませんでした: " + updateError.message);
-        }
+        const text = updateError.message.toLowerCase();
+        setError(
+          text.includes("already") || text.includes("exists")
+            ? "このメールアドレスは既に使われています。別のメールアドレスを入力してください。"
+            : "登録できませんでした: " + updateError.message
+        );
         return;
       }
-
-      if (data.user) {
-        await supabase.from("profiles").upsert({
-          id: data.user.id,
-          display_name: resolvedName,
-        });
+      // メール確認が必要な設定だと、確認が済むまで匿名のまま。結果を見て案内を分ける
+      const { data: refreshed } = await supabase.auth.getUser();
+      setSubmitting(false);
+      if (refreshed.user && !refreshed.user.is_anonymous) {
+        await saveProfile(refreshed.user.id, name);
+        finish();
+      } else {
+        setMessage(
+          `${email} に確認メールを送りました。メール内のリンクを開くと引き継ぎが完了します。それまで、これまでの旅行データはそのまま残ります。`
+        );
       }
-    } else {
-      // 新規登録
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email: internalEmail,
-        password: password,
-        options: {
-          data: { display_name: resolvedName },
-        },
-      });
-
-      if (signUpError) {
-        setSubmitting(false);
-        if (
-          signUpError.message.toLowerCase().includes("already registered") ||
-          signUpError.message.toLowerCase().includes("already exists") ||
-          signUpError.message.toLowerCase().includes("user already registered")
-        ) {
-          setError("このユーザーIDは既に使われています。「ログイン」をお試しください。");
-        } else {
-          setError("登録できませんでした: " + signUpError.message);
-        }
-        return;
-      }
-
-      if (data.user) {
-        await supabase.from("profiles").upsert({
-          id: data.user.id,
-          display_name: resolvedName,
-        });
-      }
+      return;
     }
 
+    const { data, error: signUpError } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { display_name: name }, emailRedirectTo: redirectTo },
+    });
     setSubmitting(false);
-    setMessage("登録が完了しました！");
-    router.replace(redirectPath);
-    router.refresh();
+
+    if (signUpError) {
+      const text = signUpError.message.toLowerCase();
+      setError(
+        text.includes("already") || text.includes("registered")
+          ? "このメールアドレスは既に登録されています。「ログイン」をお試しください。"
+          : "登録できませんでした: " + signUpError.message
+      );
+      return;
+    }
+    // メール確認が有効だと、登録済みのアドレスでもエラーにならず identities が空で返る
+    if (data.user && data.user.identities?.length === 0) {
+      setError("このメールアドレスは既に登録されています。「ログイン」をお試しください。");
+      return;
+    }
+    if (data.session && data.user) {
+      await saveProfile(data.user.id, name);
+      finish();
+      return;
+    }
+    setMessage(
+      `${email} に確認メールを送りました。メール内のリンクを開くと登録が完了します。届かないときは迷惑メールフォルダもご確認ください。`
+    );
   }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setMessage(null);
 
-    const val = validateUsername(username);
-    if (!val.ok) {
-      setError(val.message ?? "ユーザーIDが無効です。");
-      return;
-    }
-
-    if (!password) {
-      setError("パスワードを入力してください。");
-      return;
-    }
+    if (!identifier.trim()) return setError("メールアドレスを入力してください。");
+    if (!password) return setError("パスワードを入力してください。");
 
     setSubmitting(true);
-    const internalEmail = idToInternalEmail(username);
-
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: internalEmail,
-      password: password,
-    });
-
+    // @ が無い入力は、以前のユーザーIDでのログインとして扱う(既存アカウントを使い続けられるように)
+    const { email } = loginIdentifierToEmail(identifier);
+    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
     setSubmitting(false);
 
     if (signInError) {
-      setError("ユーザーIDまたはパスワードが正しくありません。");
+      const text = signInError.message.toLowerCase();
+      setError(
+        text.includes("confirm")
+          ? "メールアドレスの確認がまだ完了していません。届いた確認メールのリンクを開いてください。"
+          : "メールアドレス(またはユーザーID)かパスワードが正しくありません。"
+      );
       return;
     }
-
-    router.replace(redirectPath);
-    router.refresh();
+    finish();
   }
 
-  async function handleGoogleLogin() {
+  async function handleGoogle() {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     setMessage(null);
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo },
-    });
-    setSubmitting(false);
+
+    const { error: oauthError } = isUpgrade
+      ? await supabase.auth.linkIdentity({ provider: "google", options: { redirectTo } })
+      : await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo } });
+
+    // 成功するとGoogleの画面へ移動するので、ボタンはそのまま無効にしておく
     if (oauthError) {
-      setError("Googleログインを開始できませんでした。しばらくしてからお試しください。");
+      setSubmitting(false);
+      setError(
+        isUpgrade
+          ? "Googleアカウントへの引き継ぎを開始できませんでした。メールアドレスでの登録をお試しください。"
+          : "Googleログインを開始できませんでした。しばらくしてからお試しください。"
+      );
     }
   }
 
-  function toggleMode(newMode: "register" | "login") {
-    setMode(newMode);
+  function toggleMode(next: "register" | "login") {
+    setMode(next);
     setError(null);
     setMessage(null);
   }
 
+  const submitLabel = submitting
+    ? "処理中…"
+    : isUpgrade
+      ? "アカウントを登録して引き継ぐ"
+      : mode === "register"
+        ? "アカウントを作成する"
+        : "ログインする";
+
   return (
     <div className="w-full">
-      {/* ログイン / 新規登録のセグメント切り替え（押しやすいピル型UI） */}
-      <div className="relative flex rounded-2xl bg-paper-line/40 p-1.5 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => toggleMode("login")}
-          className={`flex-1 min-h-[44px] rounded-xl text-sm font-bold transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5 ${
-            mode === "login"
-              ? "bg-white text-ink shadow-sm ring-1 ring-black/5"
-              : "text-ink-text/60 hover:text-ink-text"
-          }`}
-        >
-          <span>ログイン</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleMode("register")}
-          className={`flex-1 min-h-[44px] rounded-xl text-sm font-bold transition-all cursor-pointer active:scale-98 flex items-center justify-center gap-1.5 ${
-            mode === "register"
-              ? "bg-white text-ink shadow-sm ring-1 ring-black/5"
-              : "text-ink-text/60 hover:text-ink-text"
-          }`}
-        >
-          <span>新規登録</span>
-        </button>
-      </div>
+      {!isUpgrade && (
+        <div className="relative flex rounded-2xl bg-paper-line/40 p-1.5 shadow-2xs">
+          {(
+            [
+              ["login", "ログイン"],
+              ["register", "新規登録"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => toggleMode(value)}
+              className={`flex-1 min-h-[44px] rounded-xl text-sm font-bold transition-all cursor-pointer active:scale-98 ${
+                mode === value
+                  ? "bg-white text-ink shadow-sm ring-1 ring-black/5"
+                  : "text-ink-text/60 hover:text-ink-text"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <p className="mt-4 text-xs sm:text-sm text-ink-text/65 leading-relaxed">
-        {mode === "register"
-          ? "お好みのユーザーIDとパスワードでアカウントを無料作成します。"
-          : "登録済みのユーザーIDとパスワードを入力してログインします。"}
+        {isUpgrade
+          ? "これまで使っていた旅行・チャット・メンバーの情報はそのまま引き継がれます。メールアドレスとパスワードを登録してください。"
+          : mode === "register"
+            ? "メールアドレスとパスワードでアカウントを無料作成します。"
+            : "登録したメールアドレスとパスワードでログインします。"}
       </p>
 
-      {/* 認証フォーム本体 */}
-      <form onSubmit={mode === "register" ? handleRegister : handleLogin} className="mt-4 space-y-3.5">
+      <form
+        onSubmit={mode === "register" ? handleRegister : handleLogin}
+        className="mt-4 space-y-3.5"
+        noValidate
+      >
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-ink-text/80">
-            ユーザーID <span className="text-[11px] font-normal text-ink-text/50">(半角英数字・アンダースコア)</span>
+          <label htmlFor="auth-id" className="mb-1.5 block text-xs font-semibold text-ink-text/80">
+            メールアドレス
+            {mode === "login" && (
+              <span className="ml-1 text-[11px] font-normal text-ink-text/50">(以前のユーザーIDも使えます)</span>
+            )}
           </label>
           <input
-            type="text"
-            required
+            id="auth-id"
+            type={mode === "login" ? "text" : "email"}
+            inputMode="email"
+            autoComplete={mode === "login" ? "username" : "email"}
             autoCapitalize="none"
             autoCorrect="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="例: yamada_123"
-            className="w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="例: you@example.com"
+            className={inputClass}
           />
         </div>
 
-        {/* 新規登録時のみ表示名入力欄を表示 */}
         {mode === "register" && (
-          <div className="animate-in fade-in duration-200">
-            <label className="mb-1.5 block text-xs font-semibold text-ink-text/80">
+          <div>
+            <label htmlFor="auth-name" className="mb-1.5 block text-xs font-semibold text-ink-text/80">
               表示名 <span className="text-[11px] font-normal text-ink-text/50">(ニックネーム・後から変更可能)</span>
             </label>
             <input
+              id="auth-name"
               type="text"
+              autoComplete="nickname"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="例: やまだ"
-              className="w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs"
+              className={inputClass}
             />
           </div>
         )}
 
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="block text-xs font-semibold text-ink-text/80">
-              パスワード <span className="text-[11px] font-normal text-ink-text/50">(6文字以上)</span>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label htmlFor="auth-pw" className="block text-xs font-semibold text-ink-text/80">
+              パスワード{mode === "register" && <span className="ml-1 text-[11px] font-normal text-ink-text/50">(6文字以上)</span>}
             </label>
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="text-xs text-ink-text/60 hover:text-ink cursor-pointer"
+              onClick={() => setShowPassword((v) => !v)}
+              className="min-h-[32px] px-1 text-xs text-ink-text/60 hover:text-ink cursor-pointer"
             >
               {showPassword ? "非表示" : "表示する"}
             </button>
           </div>
-          <div className="relative">
-            <input
-              type={showPassword ? "text" : "password"}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3.5 py-2.5 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none shadow-2xs pr-10"
-            />
-          </div>
+          <input
+            id="auth-pw"
+            type={showPassword ? "text" : "password"}
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="••••••••"
+            className={inputClass}
+          />
+          {mode === "login" && !isUpgrade && (
+            <Link
+              href="/auth/reset"
+              className="mt-1.5 inline-flex min-h-[36px] items-center text-xs text-teal hover:underline"
+            >
+              パスワードを忘れた場合
+            </Link>
+          )}
         </div>
 
         {error && (
-          <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs sm:text-sm text-red-700 leading-snug">
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs sm:text-sm leading-snug text-red-700">
             {error}
           </div>
         )}
         {message && (
-          <div className="rounded-xl bg-teal/10 border border-teal/30 p-3 text-xs sm:text-sm text-teal leading-snug">
+          <div role="status" className="rounded-xl border border-teal/30 bg-teal/10 p-3 text-xs sm:text-sm leading-snug text-teal">
             {message}
           </div>
         )}
 
-        {/* 送信ボタン（最低48px） */}
-        <div className="pt-1">
-          <button
-            type="submit"
-            disabled={submitting || !username.trim() || !password}
-            className="w-full min-h-[50px] rounded-xl bg-amber px-5 py-3 text-base font-bold text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-sm active:scale-98 flex items-center justify-center"
-          >
-            {submitting ? "処理中…" : mode === "register" ? "アカウントを作成する" : "ログインする"}
-          </button>
-        </div>
+        <button
+          type="submit"
+          disabled={submitting || !identifier.trim() || !password}
+          className="flex w-full min-h-[50px] items-center justify-center rounded-xl bg-amber px-5 py-3 text-base font-bold text-on-amber shadow-sm transition hover:opacity-90 disabled:opacity-50 cursor-pointer active:scale-98"
+        >
+          {submitLabel}
+        </button>
       </form>
 
-      {/* 画面内でのワンタップ切り替えリンク */}
-      <div className="mt-4 text-center">
-        {mode === "login" ? (
-          <p className="text-xs sm:text-sm text-ink-text/60">
-            アカウントをお持ちでないですか？{" "}
-            <button
-              type="button"
-              onClick={() => toggleMode("register")}
-              className="font-bold text-teal hover:underline cursor-pointer ml-1 inline-flex items-center min-h-[36px]"
-            >
-              新規登録はこちら
-            </button>
-          </p>
-        ) : (
-          <p className="text-xs sm:text-sm text-ink-text/60">
-            すでにアカウントをお持ちですか？{" "}
-            <button
-              type="button"
-              onClick={() => toggleMode("login")}
-              className="font-bold text-teal hover:underline cursor-pointer ml-1 inline-flex items-center min-h-[36px]"
-            >
-              ログインはこちら
-            </button>
-          </p>
-        )}
-      </div>
+      {!isUpgrade && (
+        <p className="mt-4 text-center text-xs sm:text-sm text-ink-text/60">
+          {mode === "login" ? "アカウントをお持ちでないですか？" : "すでにアカウントをお持ちですか？"}
+          <button
+            type="button"
+            onClick={() => toggleMode(mode === "login" ? "register" : "login")}
+            className="ml-1 inline-flex min-h-[36px] items-center font-bold text-teal hover:underline cursor-pointer"
+          >
+            {mode === "login" ? "新規登録はこちら" : "ログインはこちら"}
+          </button>
+        </p>
+      )}
 
       <div className="my-5 flex items-center gap-3 text-xs text-ink-text/40">
         <span className="h-px flex-1 bg-paper-line" />
@@ -334,50 +343,20 @@ export default function AuthForms({
         <span className="h-px flex-1 bg-paper-line" />
       </div>
 
-      {/* Google ログインボタン */}
       <button
         type="button"
-        onClick={handleGoogleLogin}
+        onClick={handleGoogle}
         disabled={submitting}
-        className="flex w-full min-h-[48px] items-center justify-center gap-2.5 rounded-xl border border-paper-line bg-white px-4 py-2.5 text-sm font-semibold text-ink-text transition hover:bg-paper-line/20 disabled:opacity-50 cursor-pointer active:scale-98 shadow-2xs"
+        className="flex w-full min-h-[48px] items-center justify-center gap-2.5 rounded-xl border border-paper-line bg-white px-4 py-2.5 text-sm font-semibold text-ink-text shadow-2xs transition hover:bg-paper-line/20 disabled:opacity-50 cursor-pointer active:scale-98"
       >
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24">
-          <path
-            fill="#4285F4"
-            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-          />
-          <path
-            fill="#34A853"
-            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-          />
-          <path
-            fill="#FBBC05"
-            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-          />
-          <path
-            fill="#EA4335"
-            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-          />
+        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
         </svg>
-        <span>Google でログイン / 登録</span>
+        <span>{isUpgrade ? "Googleアカウントで引き継ぐ" : "Google でログイン / 登録"}</span>
       </button>
-
-      {/* ゲストログイン（登録なしで体験） */}
-      {onGuestLogin && (
-        <div className="mt-3">
-          <button
-            type="button"
-            onClick={onGuestLogin}
-            disabled={submitting || isGuestLoading}
-            className="w-full min-h-[46px] rounded-xl border border-dashed border-paper-line bg-paper/60 hover:bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-ink-text/75 transition cursor-pointer active:scale-98 flex items-center justify-center gap-1.5"
-          >
-            <span>{isGuestLoading ? "ゲストで準備中…" : "登録せずにゲストとして始める"}</span>
-          </button>
-          <p className="mt-1 text-center text-[11px] text-ink-text/45">
-            ※ ゲストで作ったデータは、後からいつでもアカウントに引き継げます。
-          </p>
-        </div>
-      )}
     </div>
   );
 }

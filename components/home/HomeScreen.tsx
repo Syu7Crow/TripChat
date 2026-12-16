@@ -1,38 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { useSupabaseUser } from "@/lib/supabase/useUser";
+import { useRequireUser } from "@/lib/supabase/useRequireUser";
 import type { Trip } from "@/types/trip";
 import { resolveTheme } from "@/lib/theme";
 import { countUnreadChat } from "@/lib/unread";
 import Badge from "@/components/trip/Badge";
 import TripCalendar from "./TripCalendar";
-import { parseLocalDate } from "@/lib/trip-utils";
+import CreateTripForm from "./CreateTripForm";
+import { formatDateRange, formatPastDateRange, isPastTrip, todayString } from "@/lib/trip-utils";
 
-function formatDateRange(start: string | null, end: string | null) {
-  if (!start) return "日程未定";
-  const fmt = (d: string) => {
-    const date = parseLocalDate(d);
-    return `${date.getMonth() + 1}/${date.getDate()}`;
-  };
-  if (!end || end === start) return fmt(start);
-  return `${fmt(start)} 〜 ${fmt(end)}`;
+/** 旅行カード1枚。通常の旅行と過去の旅行で共通(過去のときは日付に年も出す) */
+function TripCard({ trip, unread, past = false }: { trip: Trip; unread: number; past?: boolean }) {
+  return (
+    <Link
+      href={`/trips/${trip.id}`}
+      className="relative block rounded-2xl border border-paper-line bg-white/70 px-4 py-3.5 sm:px-5 sm:py-4 transition hover:border-teal shadow-2xs active:scale-[0.99]"
+      style={{ borderLeftWidth: 6, borderLeftColor: resolveTheme(trip).bg }}
+    >
+      <Badge count={unread} className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4" />
+      <p className="pr-8 sm:pr-10 font-semibold text-ink-text text-base sm:text-lg">{trip.title}</p>
+      {/* 地域が未登録の既存旅行では、この行ごと出さない */}
+      {trip.region && <p className="mt-0.5 truncate text-xs sm:text-sm text-ink-text/70">📍 {trip.region}</p>}
+      <p className="mt-1 text-xs sm:text-sm text-ink-text/60">
+        {past ? formatPastDateRange(trip.start_date, trip.end_date) : formatDateRange(trip.start_date, trip.end_date)}
+      </p>
+    </Link>
+  );
 }
 
 export default function HomeScreen() {
   const supabase = createClient();
   const router = useRouter();
-  // セッションが全く無い(初めての訪問)場合は自動ログインせず、/login に委ねる
-  const { userId, ready } = useSupabaseUser({ autoAnonymous: false });
-
-  useEffect(() => {
-    if (ready && !userId) {
-      router.replace("/login");
-    }
-  }, [ready, userId, router]);
+  // ログイン必須。未ログインならログイン画面へ送る
+  const { userId, authorized } = useRequireUser();
+  const ready = authorized;
 
   const [loading, setLoading] = useState(true);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -61,10 +66,8 @@ export default function HomeScreen() {
   }
 
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newStart, setNewStart] = useState("");
-  const [newEnd, setNewEnd] = useState("");
-  const [creating, setCreating] = useState(false);
+  // 「過去の旅行」は初期状態で折りたたむ
+  const [showPast, setShowPast] = useState(false);
 
   const [joinCode, setJoinCode] = useState("");
   const [joining, setJoining] = useState(false);
@@ -72,20 +75,23 @@ export default function HomeScreen() {
 
   const loadTrips = useCallback(async (uid: string | null) => {
     if (!uid) return;
-    // 色の列(migration_theme.sql)が未適用でも一覧を出せるよう、失敗したら色なしで取り直す
-    const withColors = await supabase
-      .from("trip_members")
-      .select("trip:trips(id, title, start_date, end_date, header_color, header_text_color)")
-      .eq("user_id", uid);
-    let rows: Array<{ trip: unknown }> | null = withColors.data;
-    let fetchError = withColors.error;
-    if (fetchError?.code === "42703") {
-      const fallback = await supabase
+    // 地域(migration_region.sql)・色(migration_theme.sql)の列が未適用でも一覧を出せるよう、
+    // 失敗したら取る列を減らして取り直す
+    const columnSets = [
+      "id, title, region, start_date, end_date, header_color, header_text_color",
+      "id, title, start_date, end_date, header_color, header_text_color",
+      "id, title, start_date, end_date",
+    ];
+    let rows: Array<{ trip: unknown }> | null = null;
+    let fetchError: { code?: string } | null = null;
+    for (const columns of columnSets) {
+      const result = await supabase
         .from("trip_members")
-        .select("trip:trips(id, title, start_date, end_date)")
+        .select(`trip:trips(${columns})`)
         .eq("user_id", uid);
-      rows = fallback.data;
-      fetchError = fallback.error;
+      rows = result.data as Array<{ trip: unknown }> | null;
+      fetchError = result.error;
+      if (fetchError?.code !== "42703") break;
     }
 
     if (fetchError) {
@@ -94,10 +100,7 @@ export default function HomeScreen() {
       return;
     }
 
-    const list = (rows ?? [])
-      .map((row) => row.trip as unknown as Trip)
-      .filter(Boolean)
-      .sort((a, b) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999"));
+    const list = (rows ?? []).map((row) => row.trip as unknown as Trip).filter(Boolean);
 
     setTrips(list);
     setLoading(false);
@@ -116,33 +119,17 @@ export default function HomeScreen() {
     loadTrips(userId);
   }, [ready, userId, loadTrips]);
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim() || !userId) return;
-
-    setCreating(true);
-    const { data, error: insertError } = await supabase
-      .from("trips")
-      .insert({
-        title: newTitle.trim(),
-        start_date: newStart || null,
-        end_date: newEnd || null,
-      })
-      .select("id, title, start_date, end_date")
-      .single();
-    setCreating(false);
-
-    if (insertError || !data) {
-      setError("旅行を作成できませんでした。時間をおいて試してください。");
-      return;
-    }
-
-    setTrips((prev) => [...prev, data as Trip]);
-    setNewTitle("");
-    setNewStart("");
-    setNewEnd("");
-    setShowCreateForm(false);
-  }
+  // 終了日を基準に、これからの旅行(通常の一覧)と過去の旅行に分ける。
+  // 日付は "YYYY-MM-DD" の文字列のまま端末の「今日」と比べる(UTC変換による1日のずれを避ける)
+  const { currentTrips, pastTrips } = useMemo(() => {
+    const today = todayString();
+    const current: Trip[] = [];
+    const past: Trip[] = [];
+    for (const trip of trips) (isPastTrip(trip, today) ? past : current).push(trip);
+    current.sort((a, b) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999"));
+    past.sort((a, b) => (b.end_date ?? "").localeCompare(a.end_date ?? ""));
+    return { currentTrips: current, pastTrips: past };
+  }, [trips]);
 
   async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
@@ -171,66 +158,18 @@ export default function HomeScreen() {
   }
 
   const createItem = (
-              <div className="relative">
-                {!showCreateForm ? (
-                  <button
-                    onClick={() => setShowCreateForm(true)}
-                    className="w-full sm:w-auto rounded-2xl border-2 border-dashed border-amber bg-white/40 px-5 py-3.5 sm:py-4 font-medium text-amber-dark transition hover:bg-amber/10 active:scale-95 cursor-pointer text-sm sm:text-base text-left sm:text-center"
-                  >
-                    + 新しい旅行をつくる
-                  </button>
-                ) : (
-                  <form
-                    onSubmit={handleCreate}
-                    className="rounded-2xl border border-paper-line bg-white/80 p-4 sm:p-5 shadow-xs"
-                  >
-                    <p className="text-xs font-semibold text-ink-text/70 mb-2">新しい旅行を作成</p>
-                    <input
-                      autoFocus
-                      value={newTitle}
-                      onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder="旅行のタイトル (例: 沖縄旅行)"
-                      className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink placeholder:text-ink-text/40 focus:border-teal focus:outline-none"
-                    />
-                    <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[11px] font-medium text-ink-text/60">開始日</label>
-                        <input
-                          type="date"
-                          value={newStart}
-                          onChange={(e) => setNewStart(e.target.value)}
-                          className="mt-0.5 w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-medium text-ink-text/60">終了日</label>
-                        <input
-                          type="date"
-                          value={newEnd}
-                          onChange={(e) => setNewEnd(e.target.value)}
-                          className="mt-0.5 w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div className="mt-3.5 flex gap-2">
-                      <button
-                        type="submit"
-                        disabled={creating || !newTitle.trim()}
-                        className="flex-1 sm:flex-none rounded-lg bg-amber px-5 py-2.5 text-sm font-medium text-on-amber transition hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs active:scale-95 text-center"
-                      >
-                        {creating ? "作成中…" : "旅をはじめる"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateForm(false)}
-                        className="px-4 py-2.5 text-sm text-ink-text/60 hover:text-ink cursor-pointer"
-                      >
-                        やめる
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
+    <div className="relative">
+      {!showCreateForm ? (
+        <button
+          onClick={() => setShowCreateForm(true)}
+          className="min-h-[52px] w-full sm:w-auto rounded-2xl border-2 border-dashed border-amber bg-white/40 px-5 py-3.5 sm:py-4 font-medium text-amber-dark transition hover:bg-amber/10 active:scale-95 cursor-pointer text-sm sm:text-base text-left sm:text-center"
+        >
+          + 新しい旅行をつくる
+        </button>
+      ) : (
+        <CreateTripForm onCancel={() => setShowCreateForm(false)} />
+      )}
+    </div>
   );
 
   return (
@@ -298,35 +237,58 @@ export default function HomeScreen() {
               <div className="mt-6">{createItem}</div>
             </>
           ) : (
-            <ul className="mt-6 border-l-2 border-dashed border-paper-line pl-5 sm:pl-6">
-              {trips.map((trip) => (
-                <li key={trip.id} className="relative mb-5 sm:mb-6">
-                  <span className="absolute -left-[27px] sm:-left-[29px] top-3 h-3 w-3 rounded-full bg-teal" />
-                  <Link
-                    href={`/trips/${trip.id}`}
-                    className="relative block rounded-2xl border border-paper-line bg-white/70 px-4 py-3.5 sm:px-5 sm:py-4 transition hover:border-teal shadow-2xs active:scale-[0.99]"
-                    style={{ borderLeftWidth: 6, borderLeftColor: resolveTheme(trip).bg }}
+            <>
+              <ul className="mt-6 border-l-2 border-dashed border-paper-line pl-5 sm:pl-6">
+                {currentTrips.map((trip) => (
+                  <li key={trip.id} className="relative mb-5 sm:mb-6">
+                    <span className="absolute -left-[27px] sm:-left-[29px] top-3 h-3 w-3 rounded-full bg-teal" />
+                    <TripCard trip={trip} unread={unread[trip.id] ?? 0} />
+                  </li>
+                ))}
+
+                {currentTrips.length === 0 && (
+                  <li className="mb-6 rounded-xl border border-dashed border-paper-line p-5 text-center text-sm text-ink-text/60">
+                    {pastTrips.length > 0
+                      ? "これからの旅行はまだありません。新しいしおりを作ってみましょう。"
+                      : "まだ旅の予定がありません。最初のしおりを作ってみましょう。"}
+                  </li>
+                )}
+
+                <li className="relative">
+                  <span className="absolute -left-[27px] sm:-left-[29px] top-3 h-3 w-3 rounded-full border-2 border-amber bg-paper" />
+                  {createItem}
+                </li>
+              </ul>
+
+              {/* 過去の旅行(終了日が今日より前)。0件のときは見出しごと出さない */}
+              {pastTrips.length > 0 && (
+                <div className="mt-8">
+                  <button
+                    type="button"
+                    onClick={() => setShowPast((v) => !v)}
+                    aria-expanded={showPast}
+                    aria-controls="past-trips"
+                    className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-paper-line bg-white/60 px-4 text-left transition hover:border-teal cursor-pointer active:scale-[0.99]"
                   >
-                    <Badge count={unread[trip.id] ?? 0} className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4" />
-                    <p className="pr-8 sm:pr-10 font-semibold text-ink-text text-base sm:text-lg">{trip.title}</p>
-                    <p className="mt-1 text-xs sm:text-sm text-ink-text/60">
-                      {formatDateRange(trip.start_date, trip.end_date)}
-                    </p>
-                  </Link>
-                </li>
-              ))}
-
-              {trips.length === 0 && (
-                <li className="mb-6 rounded-xl border border-dashed border-paper-line p-5 text-center text-sm text-ink-text/60">
-                  まだ旅の予定がありません。最初のしおりを作ってみましょう。
-                </li>
+                    <span className="font-display text-base font-semibold text-ink">
+                      過去の旅行 <span className="text-sm font-normal text-ink-text/60">({pastTrips.length}件)</span>
+                    </span>
+                    <span aria-hidden="true" className={`text-ink-text/50 transition-transform ${showPast ? "rotate-180" : ""}`}>
+                      ▾
+                    </span>
+                  </button>
+                  {showPast && (
+                    <ul id="past-trips" className="mt-3 space-y-3">
+                      {pastTrips.map((trip) => (
+                        <li key={trip.id}>
+                          <TripCard trip={trip} unread={unread[trip.id] ?? 0} past />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
-
-              <li className="relative">
-                <span className="absolute -left-[27px] sm:-left-[29px] top-3 h-3 w-3 rounded-full border-2 border-amber bg-paper" />
-                {createItem}
-              </li>
-            </ul>
+            </>
           )}
         </div>
 

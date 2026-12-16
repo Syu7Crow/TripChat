@@ -93,8 +93,9 @@ export default function MapTab({
         </div>
       )}
 
-      {/* 地図表示エリア: 画面全体のスクロールを防ぎ、地図自体の操作のみスクロール/パン可能にする */}
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-paper-line shadow-xs">
+      {/* 地図表示エリア: 画面全体のスクロールを防ぎ、地図自体の操作のみスクロール/パン可能にする。
+          isolate で Leaflet(z-index 400〜1000)と地図上のUIをここに閉じ込め、モーダル等と重ならないようにする */}
+      <div className="relative isolate flex-1 min-h-0 w-full overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-paper-line shadow-xs">
         <MapView
           spots={spots}
           candidateSpots={candidates}
