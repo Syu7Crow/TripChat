@@ -1,24 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { useSupabaseUser } from "@/lib/supabase/useUser";
+import { useRequireUser } from "@/lib/supabase/useRequireUser";
 
 export default function InvitePageClient({ code }: { code: string }) {
   const supabase = createClient();
   const router = useRouter();
-  const { userId, ready } = useSupabaseUser({ autoAnonymous: false });
+  // 招待リンクを開いた時点で未ログインなら、ログイン後にこの招待ページへ戻る
+  const { userId, authorized } = useRequireUser();
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (ready && !userId) {
-      const next = `/invite/${encodeURIComponent(code)}`;
-      router.replace(`/login?next=${encodeURIComponent(next)}`);
-    }
-  }, [ready, userId, router, code]);
 
   async function handleJoin() {
     if (!userId || joining) return;
@@ -44,7 +38,7 @@ export default function InvitePageClient({ code }: { code: string }) {
     router.replace(`/trips/${tripId}`);
   }
 
-  if (!ready || !userId) {
+  if (!authorized || !userId) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-paper px-5 text-sm text-ink-text/60">
         招待情報を確認しています…
@@ -56,7 +50,7 @@ export default function InvitePageClient({ code }: { code: string }) {
     <main className="flex min-h-screen flex-col bg-paper">
       <header className="rounded-b-[2rem] bg-bar px-5 py-8 text-on-bar shadow-xs sm:px-8 sm:py-10">
         <div className="mx-auto max-w-md">
-          <Link href="/" className="text-xs text-on-bar/70 transition hover:text-on-bar">
+          <Link href="/" className="inline-flex min-h-[36px] items-center text-xs text-on-bar/70 transition hover:text-on-bar">
             ← ホームへ戻る
           </Link>
           <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-amber">

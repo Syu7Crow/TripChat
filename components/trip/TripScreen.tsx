@@ -4,11 +4,12 @@ import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { useSupabaseUser } from "@/lib/supabase/useUser";
+import { useRequireUser } from "@/lib/supabase/useRequireUser";
 import {
   computeDayNumbers,
   formatDayLabel,
   formatDayParts,
+  normalizeRegion,
   parseLocalDate,
   TIMELINE_ITEM_COLUMNS,
   type SpotPreference,
@@ -184,7 +185,10 @@ function readTravelOverrides(tripId: string): Record<string, { minutes: number; 
 
 export default function TripScreen({ tripId }: { tripId: string }) {
   const supabase = createClient();
-  const { userId, authError, ready } = useSupabaseUser();
+  // ログイン必須。未ログインならログイン画面へ送る(ログイン後はこの旅行へ戻る)
+  const { userId, authorized } = useRequireUser();
+  const ready = authorized;
+  const authError: string | null = null;
 
   const [trip, setTrip] = useState<TripInfo | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -361,29 +365,35 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   // 旅行タイトルの編集モーダル
   const [isEditTitleOpen, setIsEditTitleOpen] = useState(false);
   const [editingTripTitle, setEditingTripTitle] = useState("");
+  const [editingTripRegion, setEditingTripRegion] = useState("");
   const [savingTripTitle, setSavingTripTitle] = useState(false);
 
   function openEditTitle() {
     if (trip) {
       setEditingTripTitle(trip.title);
+      setEditingTripRegion(trip.region ?? "");
       setIsEditTitleOpen(true);
     }
   }
 
   async function handleSaveTripTitle() {
-    if (!trip || !editingTripTitle.trim()) return;
-    setSavingTripTitle(true);
+    if (!trip || savingTripTitle) return;
     const newTitle = editingTripTitle.trim();
+    const newRegion = normalizeRegion(editingTripRegion);
+    if (!newTitle || !newRegion) return;
+    setSavingTripTitle(true);
     const { error: titleError } = await supabase
       .from("trips")
-      .update({ title: newTitle })
+      .update({ title: newTitle, region: newRegion })
       .eq("id", trip.id);
     setSavingTripTitle(false);
     if (!titleError) {
-      setTrip((prev) => (prev ? { ...prev, title: newTitle } : prev));
+      setTrip((prev) => (prev ? { ...prev, title: newTitle, region: newRegion } : prev));
       setIsEditTitleOpen(false);
+    } else if (titleError.code === "42703" || titleError.code === "PGRST204") {
+      alert("主な地域の列がデータベースにまだありません。migration_region.sql を適用してください。");
     } else {
-      alert("タイトルの保存に失敗しました: " + titleError.message);
+      alert("保存に失敗しました: " + titleError.message);
     }
   }
 
@@ -470,18 +480,20 @@ export default function TripScreen({ tripId }: { tripId: string }) {
   const loadAll = useCallback(async () => {
     setLoading(true);
 
-    // 色の列(migration_theme.sql)が未適用でも旅行を開けるよう、失敗したら色なしで取り直す
-    let { data: tripData, error: tripError } = await supabase
-      .from("trips")
-      .select("id, title, start_date, end_date, invite_code, header_color, header_text_color")
-      .eq("id", tripId)
-      .single();
-    if (tripError?.code === "42703") {
-      ({ data: tripData, error: tripError } = await supabase
-        .from("trips")
-        .select("id, title, start_date, end_date, invite_code")
-        .eq("id", tripId)
-        .single());
+    // 地域(migration_region.sql)・色(migration_theme.sql)の列が未適用でも旅行を開けるよう、
+    // 失敗したら取る列を減らして取り直す
+    const tripColumnSets = [
+      "id, title, region, start_date, end_date, invite_code, header_color, header_text_color",
+      "id, title, start_date, end_date, invite_code, header_color, header_text_color",
+      "id, title, start_date, end_date, invite_code",
+    ];
+    let tripData: unknown = null;
+    let tripError: { code?: string } | null = null;
+    for (const columns of tripColumnSets) {
+      const result = await supabase.from("trips").select(columns).eq("id", tripId).single();
+      tripData = result.data;
+      tripError = result.error;
+      if (tripError?.code !== "42703") break;
     }
 
     if (tripError || !tripData) {
@@ -930,16 +942,21 @@ export default function TripScreen({ tripId }: { tripId: string }) {
             <span className="hidden sm:inline">ホーム</span>
           </Link>
           <span className="shrink-0 text-xs opacity-30">/</span>
-          <button
-            type="button"
-            onClick={openEditTitle}
-            className="group flex min-w-0 items-center gap-1.5 text-left font-display text-base font-bold transition hover:opacity-80 sm:text-lg"
-            style={{ color: theme.title }}
-            title="クリックして旅行タイトルを変更"
-          >
-            <span className="truncate">{trip.title}</span>
-            <Icon name="pencil" className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
-          </button>
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={openEditTitle}
+              className="group flex max-w-full min-w-0 items-center gap-1.5 text-left font-display text-base font-bold transition hover:opacity-80 sm:text-lg"
+              style={{ color: theme.title }}
+              title="クリックして旅行の基本情報を変更"
+            >
+              <span className="truncate">{trip.title}</span>
+              <Icon name="pencil" className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
+            </button>
+            {trip.region && (
+              <p className="truncate text-[11px] leading-tight opacity-75 sm:text-xs">📍 {trip.region}</p>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -1698,15 +1715,32 @@ export default function TripScreen({ tripId }: { tripId: string }) {
         >
           <div className="fixed inset-0" onClick={() => setIsEditTitleOpen(false)} />
           <div className="relative w-full max-w-sm rounded-2xl border border-paper-line bg-paper p-5 shadow-2xl z-10 animate-in fade-in text-ink">
-            <h3 className="text-base font-bold text-ink mb-1">旅行タイトルの変更</h3>
+            <h3 className="text-base font-bold text-ink mb-1">旅行の基本情報</h3>
             <p className="text-xs text-ink-muted mb-4">旅行グループ全員の画面に反映されます。</p>
+            <label htmlFor="edit-trip-title" className="mb-1 block text-xs font-semibold text-ink-text/80">
+              旅行タイトル <span className="text-red-600">必須</span>
+            </label>
             <input
+              id="edit-trip-title"
               type="text"
               value={editingTripTitle}
               onChange={(e) => setEditingTripTitle(e.target.value)}
-              placeholder="例: 東京観光旅行"
-              className="w-full min-h-[46px] rounded-xl border border-paper-line bg-white px-3 py-2.5 text-sm font-semibold text-ink focus:border-teal focus:outline-none"
+              placeholder="例: 夏の北海道旅行"
+              maxLength={60}
+              className="w-full min-h-[46px] rounded-xl border border-paper-line bg-white px-3 py-2.5 text-base sm:text-sm font-semibold text-ink focus:border-teal focus:outline-none"
               autoFocus
+            />
+            <label htmlFor="edit-trip-region" className="mb-1 mt-3 block text-xs font-semibold text-ink-text/80">
+              主な地域 <span className="text-red-600">必須</span>
+            </label>
+            <input
+              id="edit-trip-region"
+              type="text"
+              value={editingTripRegion}
+              onChange={(e) => setEditingTripRegion(e.target.value)}
+              placeholder="例: 北海道、札幌・小樽"
+              maxLength={60}
+              className="w-full min-h-[46px] rounded-xl border border-paper-line bg-white px-3 py-2.5 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
             />
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
@@ -1719,7 +1753,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               <button
                 type="button"
                 onClick={handleSaveTripTitle}
-                disabled={!editingTripTitle.trim() || savingTripTitle}
+                disabled={!editingTripTitle.trim() || !normalizeRegion(editingTripRegion) || savingTripTitle}
                 className="min-h-[44px] rounded-xl bg-teal px-5 py-2 text-xs font-bold text-on-teal shadow-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 {savingTripTitle ? "保存中…" : "保存"}

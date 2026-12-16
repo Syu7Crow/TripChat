@@ -92,13 +92,36 @@ function categoryIcon(category: string, iconChar: string) {
   });
 }
 
-function InvalidateSizeOnMount() {
+/**
+ * 地図コンテナのサイズ変化に合わせてLeafletの表示サイズを再計算する。
+ * Leaflet標準のresize追従は「ウィンドウ」のresizeのみなので、
+ * 親要素だけが変わる場合(正方形ラッパーの幅変化、キーボード表示によるビューポート変化、
+ * タブ・フォームの切り替えによるレイアウト変化など)はResizeObserverで拾う。
+ */
+function InvalidateSizeOnResize() {
   const map = useMap();
   useEffect(() => {
-    const timer = setTimeout(() => {
-      map.invalidateSize();
-    }, 150);
-    return () => clearTimeout(timer);
+    const container = map.getContainer();
+    let frame = 0;
+    const invalidate = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => map.invalidateSize());
+    };
+
+    // 初回表示直後(動的import・レイアウト確定待ち)の保険
+    const timer = setTimeout(invalidate, 150);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(invalidate);
+      observer.observe(container);
+    }
+
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
   }, [map]);
   return null;
 }
@@ -424,7 +447,7 @@ export default function MapView({
   const showCandidates = layerFilter === "all" || layerFilter === "candidates";
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative isolate h-full w-full">
       <MapContainer
         center={center}
         zoom={13}
@@ -433,7 +456,7 @@ export default function MapView({
         className="h-full w-full rounded-none md:rounded-2xl"
         style={{ height: "100%", width: "100%" }}
       >
-        <InvalidateSizeOnMount />
+        <InvalidateSizeOnResize />
 
         {MAPTILER_KEY ? (
           // 512pxタイル + zoomOffset=-1 は、MapTiler公式のLeaflet用の指定(ズーム段階は従来と同じ)

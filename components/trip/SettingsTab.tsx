@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
+import { normalizeRegion } from "@/lib/trip-utils";
 import { formatAccountLabel } from "@/lib/auth-utils";
 import {
   AVATAR_BUCKET,
@@ -44,18 +44,25 @@ export default function SettingsTab({
 }) {
   const supabase = createClient();
   const router = useRouter();
-  const { userId, email, isAnonymous, ready } = useSupabaseUser();
+  const { userId, email, ready } = useSupabaseUser();
 
   // 旅行タイトル編集
   const [tripTitleInput, setTripTitleInput] = useState(trip?.title ?? "");
   const [savingTripTitle, setSavingTripTitle] = useState(false);
   const [tripTitleMsg, setTripTitleMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  // 旅行側のタイトルが更新されたら入力欄にも反映する(描画中に前回値と比較して同期)
+  const [tripRegionInput, setTripRegionInput] = useState(trip?.region ?? "");
+
+  // 旅行側のタイトル・地域が更新されたら入力欄にも反映する(描画中に前回値と比較して同期)
   const [syncedTripTitle, setSyncedTripTitle] = useState(trip?.title);
   if (trip?.title !== syncedTripTitle) {
     setSyncedTripTitle(trip?.title);
     if (trip?.title) setTripTitleInput(trip.title);
+  }
+  const [syncedTripRegion, setSyncedTripRegion] = useState(trip?.region ?? null);
+  if ((trip?.region ?? null) !== syncedTripRegion) {
+    setSyncedTripRegion(trip?.region ?? null);
+    setTripRegionInput(trip?.region ?? "");
   }
 
   // AIプライバシー設定(サーバー保存)
@@ -98,18 +105,37 @@ export default function SettingsTab({
 
   async function handleSaveTripTitleSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!trip || !tripTitleInput.trim()) return;
+    if (!trip || savingTripTitle) return;
+    const newTitle = tripTitleInput.trim();
+    const newRegion = normalizeRegion(tripRegionInput);
+    if (!newTitle) {
+      setTripTitleMsg({ type: "error", text: "旅行タイトルを入力してください。" });
+      return;
+    }
+    if (!newRegion) {
+      setTripTitleMsg({ type: "error", text: "主な地域を入力してください。" });
+      return;
+    }
     setSavingTripTitle(true);
     setTripTitleMsg(null);
-    const newTitle = tripTitleInput.trim();
-    const { error: err } = await supabase.from("trips").update({ title: newTitle }).eq("id", trip.id);
+    const { error: err } = await supabase
+      .from("trips")
+      .update({ title: newTitle, region: newRegion })
+      .eq("id", trip.id);
     setSavingTripTitle(false);
     if (!err) {
-      setTripTitleMsg({ type: "ok", text: "旅行タイトルを変更しました。" });
+      setTripTitleMsg({ type: "ok", text: "旅行の基本情報を変更しました。" });
       onTripUpdated?.();
       setTimeout(() => setTripTitleMsg(null), 3000);
     } else {
-      setTripTitleMsg({ type: "error", text: "保存できませんでした: " + err.message });
+      // 42703 / PGRST204: trips に region 列がまだ無い(migration_region.sql が未適用)
+      const missingColumn = err.code === "42703" || err.code === "PGRST204";
+      setTripTitleMsg({
+        type: "error",
+        text: missingColumn
+          ? "主な地域の列がデータベースにまだありません。管理者向けの手順(migration_region.sql)を適用してください。"
+          : "保存できませんでした: " + err.message,
+      });
     }
   }
 
@@ -341,23 +367,46 @@ export default function SettingsTab({
       {/* 旅行タイトルの変更 */}
       {trip && show("trip") && (
         <div className="border-b border-paper-line pb-8">
-          <h3 className="font-display text-lg text-ink">旅行タイトル</h3>
+          <h3 className="font-display text-lg text-ink">旅行の基本情報</h3>
           <p className="mt-1 text-sm text-ink-text/60">
-            グループ全員に表示される旅行の名前です。
+            グループ全員に表示される、旅行の名前と主な地域です。
           </p>
-          <form onSubmit={handleSaveTripTitleSettings} className="mt-3 flex gap-2">
-            <input
-              value={tripTitleInput}
-              onChange={(e) => setTripTitleInput(e.target.value)}
-              placeholder="旅行タイトル"
-              className="flex-1 rounded-xl border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
-            />
+          <form onSubmit={handleSaveTripTitleSettings} className="mt-3 space-y-3" noValidate>
+            <div>
+              <label htmlFor="trip-title-input" className="mb-1 block text-xs font-semibold text-ink-text/80">
+                旅行タイトル <span className="text-red-600">必須</span>
+              </label>
+              <input
+                id="trip-title-input"
+                value={tripTitleInput}
+                onChange={(e) => setTripTitleInput(e.target.value)}
+                placeholder="例: 夏の北海道旅行"
+                maxLength={60}
+                className="w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="trip-region-input" className="mb-1 block text-xs font-semibold text-ink-text/80">
+                主な地域 <span className="text-red-600">必須</span>
+              </label>
+              <input
+                id="trip-region-input"
+                value={tripRegionInput}
+                onChange={(e) => setTripRegionInput(e.target.value)}
+                placeholder="例: 北海道、札幌・小樽"
+                maxLength={60}
+                className="w-full min-h-[48px] rounded-xl border border-paper-line bg-white px-3 py-2 text-base sm:text-sm text-ink focus:border-teal focus:outline-none"
+              />
+            </div>
             <button
               type="submit"
-              disabled={savingTripTitle || !tripTitleInput.trim() || tripTitleInput === trip.title}
-              className="rounded-xl bg-teal px-4 py-2 text-sm font-bold text-on-teal transition hover:opacity-90 disabled:opacity-40 cursor-pointer active:scale-95"
+              disabled={
+                savingTripTitle ||
+                (tripTitleInput.trim() === trip.title && normalizeRegion(tripRegionInput) === (trip.region ?? null))
+              }
+              className="min-h-[44px] rounded-xl bg-teal px-5 py-2 text-sm font-bold text-on-teal transition hover:opacity-90 disabled:opacity-40 cursor-pointer active:scale-95"
             >
-              {savingTripTitle ? "保存中…" : "変更"}
+              {savingTripTitle ? "保存中…" : "変更を保存"}
             </button>
           </form>
           {tripTitleMsg && (
@@ -625,21 +674,7 @@ export default function SettingsTab({
       {show("account") && (
       <div className="border-t border-paper-line pt-6">
         <h3 className="font-display text-lg text-ink">ログイン状態</h3>
-        {isAnonymous ? (
-          <>
-            <p className="mt-1 text-sm text-ink-text/60">
-              ゲストとして利用中です。他の端末と同期するには、ユーザーIDやGoogleでアカウントを登録してください。
-            </p>
-            <Link
-              href="/account"
-              className="mt-3 inline-block rounded-lg border border-paper-line px-4 py-2 text-sm text-ink-text hover:bg-paper-line/30"
-            >
-              アカウントを登録する
-            </Link>
-          </>
-        ) : (
-          <p className="mt-1 text-sm text-ink-text/60">{formatAccountLabel(email)} でログイン中</p>
-        )}
+        <p className="mt-1 text-sm text-ink-text/60">{formatAccountLabel(email)} でログイン中</p>
         <div className="mt-4">
           <button
             onClick={handleLogout}
