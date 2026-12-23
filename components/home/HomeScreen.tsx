@@ -181,7 +181,7 @@ export default function HomeScreen() {
               Tripchat
             </h1>
             <p className="mt-2 sm:mt-3 max-w-md text-sm sm:text-base text-on-bar/85">
-              みんなの「行きたい」を、納得できる旅行計画に。
+              みんなの「行きたい」を、納得できる国内旅行計画に。
             </p>
           </div>
           <Link

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { reserveNominatimSlot, waitUntil } from "@/lib/nominatim";
 
 /**
  * 住所・スポット名 → 位置の候補を返す。
@@ -141,12 +142,9 @@ async function searchGsi(query: string): Promise<GeocodeCandidate[]> {
 
 // Nominatim は「1秒に1リクエスト」までなので、サーバー内で順番に間隔をあけて送る
 let nominatimQueue: Promise<unknown> = Promise.resolve();
-let lastNominatimAt = 0;
 function nominatimFetch(url: string): Promise<unknown> {
   const run = nominatimQueue.then(async () => {
-    const wait = Math.max(0, lastNominatimAt + 1100 - Date.now());
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastNominatimAt = Date.now();
+    await waitUntil(reserveNominatimSlot()!);
     return fetchJson(url, { "Accept-Language": "ja" });
   });
   nominatimQueue = run.catch(() => undefined);

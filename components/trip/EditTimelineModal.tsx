@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useSwipeToClose } from "@/lib/useSwipeToClose";
+import SheetHandle from "./SheetHandle";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMounted } from "@/lib/useMounted";
 import { createClient } from "@/lib/supabase/client";
@@ -52,10 +54,6 @@ function EditTimelineModalInner({
   const [error, setError] = useState<string | null>(null);
 
   // 下スワイプで閉じるドラッグジェスチャーの状態
-  const [translateY, setTranslateY] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const dragStartY = useRef(0);
-  const currentTranslateY = useRef(0);
 
   // モーダル表示中の背景スクロール固定
   useEffect(() => {
@@ -68,6 +66,8 @@ function EditTimelineModalInner({
     }
   }, [isOpen]);
 
+  const sheetRef = useSwipeToClose(onClose);
+
   // ESCキーで閉じる
   useEffect(() => {
     if (!isOpen) return;
@@ -77,39 +77,6 @@ function EditTimelineModalInner({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
-
-  // スワイプダウン（ドラッグして閉じる）ハンドラー
-  function handleTouchStart(e: React.TouchEvent) {
-    dragStartY.current = e.touches[0].clientY;
-    setIsDragging(true);
-  }
-
-  function handleTouchMove(e: React.TouchEvent) {
-    if (!isDragging) return;
-    const deltaY = e.touches[0].clientY - dragStartY.current;
-    if (deltaY > 0) {
-      currentTranslateY.current = deltaY;
-      setTranslateY(deltaY);
-    } else {
-      currentTranslateY.current = deltaY * 0.15;
-      setTranslateY(deltaY * 0.15);
-    }
-  }
-
-  function handleTouchEnd() {
-    setIsDragging(false);
-    if (currentTranslateY.current > 80) {
-      setTranslateY(400);
-      setTimeout(() => {
-        onClose();
-        setTranslateY(0);
-        currentTranslateY.current = 0;
-      }, 180);
-    } else {
-      setTranslateY(0);
-      currentTranslateY.current = 0;
-    }
-  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -181,32 +148,16 @@ function EditTimelineModalInner({
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* ボトムシート / モーダル本体 */}
-      <div
-        className="relative w-full max-w-lg rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-5 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto z-10 will-change-transform"
-        style={{
-          transform: translateY !== 0 ? `translateY(${Math.max(0, translateY)}px)` : undefined,
-          transition: isDragging
-            ? "none"
-            : "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)",
-        }}
+      <div ref={sheetRef}
+        className="relative w-full max-w-lg rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-5 pt-0 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto z-10 will-change-transform"
         onClick={(e) => e.stopPropagation()}
       >
         {/* スマホ用ドラッグハンドル領域（スワイプダウンで閉じるタッチ領域） */}
-        <div
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          className="w-full py-2.5 -mt-1 mb-1 flex items-center justify-center cursor-grab active:cursor-grabbing sm:hidden touch-none select-none"
-        >
-          <div className="w-12 h-1.5 bg-ink/30 rounded-full transition-transform active:scale-110" />
-        </div>
+        <SheetHandle />
 
         {/* ヘッダー部（ここもスワイプダウン操作に対応） */}
         <div
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          className="flex items-center justify-between border-b border-paper-line pb-3 select-none touch-none"
+          className="flex items-center justify-between border-b border-paper-line pb-3 select-none "
         >
           <h2 id="edit-modal-title" className="font-display text-lg font-bold text-ink">
             予定を編集

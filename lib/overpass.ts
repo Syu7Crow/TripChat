@@ -20,6 +20,14 @@ export type DiscoveredPlace = {
   lng: number;
   category: PlaceCategory | string;
   categoryLabel?: string;
+  /** 公式サイトのURL(OSMに登録がある場合のみ。http/httpsのみ) */
+  website?: string;
+  /** 以下もOSMに登録がある場合のみ */
+  address?: string;
+  openingHours?: string;
+  cuisine?: string;
+  /** 「飲食店（うどん）」のような種類の説明 */
+  description?: string;
 };
 
 export type SearchBounds = {

@@ -21,6 +21,15 @@ export type IconName =
   | "user"
   | "palette"
   | "shield"
+  | "walk"
+  | "train"
+  | "bus"
+  | "taxi"
+  | "car"
+  | "plane"
+  | "ferry"
+  | "chevronUp"
+  | "chevronDown"
   | "loader";
 
 const PATHS: Record<IconName, ReactElement> = {
@@ -88,6 +97,51 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M9 12l2.2 2.2L15 10" />
     </>
   ),
+  walk: (
+    <>
+      <circle cx="13" cy="4.5" r="1.8" />
+      <path d="M12 8.5l-3 2.5-1 3M12 8.5l3 3.5 2.5.5M12 8.5l-.5 5 3 2.5 1 4.5M11.5 13.5l-2.5 3-1.5 4" />
+    </>
+  ),
+  train: (
+    <path d="M8 3h8a2 2 0 012 2v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2zM8 7h8M8 11h8M9 18l-2 3M15 18l2 3" />
+  ),
+  bus: (
+    <>
+      <rect x="4" y="4" width="16" height="13" rx="2" />
+      <path d="M4 11h16M7 17v2.5M17 17v2.5" />
+      <circle cx="8" cy="14" r="0.8" />
+      <circle cx="16" cy="14" r="0.8" />
+    </>
+  ),
+  car: (
+    <>
+      <path d="M5 16l1.5-5a2 2 0 011.9-1.4h7.2a2 2 0 011.9 1.4L19 16" />
+      <rect x="3.5" y="16" width="17" height="3.5" rx="1" />
+      <circle cx="7.5" cy="17.75" r="0.7" />
+      <circle cx="16.5" cy="17.75" r="0.7" />
+    </>
+  ),
+  taxi: (
+    <>
+      <path d="M5 16l1.5-5a2 2 0 011.9-1.4h7.2a2 2 0 011.9 1.4L19 16" />
+      <rect x="3.5" y="16" width="17" height="3.5" rx="1" />
+      <circle cx="7.5" cy="17.75" r="0.7" />
+      <circle cx="16.5" cy="17.75" r="0.7" />
+      <path d="M10 9.6V7.5h4v2.1" />
+    </>
+  ),
+  plane: (
+    <path d="M12 3c1 0 1.5 1 1.5 2v5l7 4v2l-7-2v4l2 1.5V21l-3.5-1-3.5 1v-1.5l2-1.5v-4l-7 2v-2l7-4V5c0-1 .5-2 1.5-2z" />
+  ),
+  ferry: (
+    <>
+      <path d="M3 16l1.5 3.5h15L21 16H3z" />
+      <path d="M6 16v-4h12v4M9 12V8h6v4M12 5v3" />
+    </>
+  ),
+  chevronUp: <path d="M6 15l6-6 6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
   loader: <path d="M12 3a9 9 0 019 9" />,
 };
 

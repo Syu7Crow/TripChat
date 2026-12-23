@@ -6,7 +6,36 @@
  * ここで必ず安全な形に整える。
  */
 
+export type PlaceCheck = {
+  place: "confirmed" | "unconfirmed";
+  area: "confirmed" | "unconfirmed";
+  hours: "open" | "unregistered" | "maybe_closed" | "unknown";
+  reasons: string[];
+  lat?: number;
+  lng?: number;
+  address?: string;
+  hoursText?: string;
+  skipped?: "limit" | "error";
+  /** "osm" は検索結果から選んだ施設(AIが名前を生成したものではない) */
+  source?: "osm";
+  osmId?: string;
+  areaLabel?: string;
+  categoryLabel?: string;
+  website?: string;
+};
+
+/** 店の詳細を調べるためのWeb検索リンク */
+export const webSearchUrl = (name: string, place = "") =>
+  `https://www.google.com/search?q=${encodeURIComponent(`${name} ${place}`.trim())}`;
+
+/** 候補に登録できる条件(画面表示と登録処理で共通) */
+export const canRegister = (c?: PlaceCheck) =>
+  c?.place === "confirmed" && c.area === "confirmed" && c.lat != null && c.lng != null;
+
 export type AiSuggestedItem = {
+  check?: PlaceCheck;
+  category?: "sightseeing" | "food" | "lodging" | "other";
+  area_hint?: string;
   day_number: number;
   title: string;
   start_time?: string;
@@ -66,6 +95,12 @@ export function sanitizeSuggestedItems(value: unknown): AiSuggestedItem[] {
     if (start) item.start_time = start;
     if (end) item.end_time = end;
     if (typeof r.note === "string" && r.note.trim()) item.note = r.note.trim().slice(0, 60);
+
+    const c = r.check as PlaceCheck | undefined;
+    if (c && Array.isArray(c.reasons) && c.place && c.area && c.hours) item.check = c;
+    const category = ["sightseeing", "food", "lodging", "other"].find((v) => v === r.category);
+    if (category) item.category = category as AiSuggestedItem["category"];
+    if (typeof r.area_hint === "string" && r.area_hint.trim()) item.area_hint = r.area_hint.trim().slice(0, 30);
 
     items.push(item);
     if (items.length >= MAX_ITEMS) break;

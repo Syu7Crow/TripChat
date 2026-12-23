@@ -1,5 +1,7 @@
 "use client";
 
+import { useSwipeToClose } from "@/lib/useSwipeToClose";
+import SheetHandle from "./SheetHandle";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMounted } from "@/lib/useMounted";
@@ -72,6 +74,8 @@ function TravelModeModalInner({
       };
     }
   }, [isOpen]);
+
+  const sheetRef = useSwipeToClose(onClose);
 
   // ESCキーで閉じる
   useEffect(() => {
@@ -154,12 +158,12 @@ function TravelModeModalInner({
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       {/* ボトムシート / モーダル本体: スマホ(高さ600px前後)でもスクロールせずに全体が見える密度にしている */}
-      <div
-        className="relative w-full max-w-lg rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:p-5 shadow-2xl max-h-[96dvh] overflow-y-auto z-10 animate-in slide-in-from-bottom duration-200 text-ink"
+      <div ref={sheetRef}
+        className="relative w-full max-w-lg rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-4 pt-0 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] sm:p-5 shadow-2xl max-h-[96dvh] overflow-y-auto z-10 animate-in slide-in-from-bottom duration-200 text-ink"
         onClick={(e) => e.stopPropagation()}
       >
         {/* スマホ用ドラッグバー */}
-        <div className="w-12 h-1.5 bg-ink/25 rounded-full mx-auto mb-2 sm:hidden" />
+        <SheetHandle />
 
         {/* ヘッダー */}
         <div>

@@ -3,6 +3,7 @@
 import Icon from "@/components/ui/Icon";
 import { useState } from "react";
 import type { AiPayload } from "@/lib/ai-chat";
+import PlaceCheckInfo, { SkippedNotice } from "./PlaceCheckInfo";
 
 const QUICK_QUESTIONS = [
   "雨の日の代替スポット",
@@ -156,18 +157,20 @@ export default function AiConsultScreen({
             <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-text/90">
               {result.message}
             </p>
+            <SkippedNotice items={result.suggestedItems ?? []} />
             {(result.suggestedItems?.length ?? 0) > 0 && (
               <ul className="mt-3 space-y-1 rounded-xl bg-paper/80 px-3 py-2.5 text-xs text-ink-text/85">
                 {result.suggestedItems?.map((item, index) => (
                   <li key={`${item.day_number}-${item.title}-${index}`}>
                     {item.day_number}日目{item.start_time ? ` ${item.start_time}` : ""}
                     {item.end_time ? `〜${item.end_time}` : ""} {item.title}
+                    <PlaceCheckInfo check={item.check} name={item.title} />
                   </li>
                 ))}
               </ul>
             )}
             <p className="mt-3 text-xs text-ink-text/55">
-              AIの提案は予定には自動で入りません。共有後、チャットで相談して決めましょう。
+              AIの提案は予定には自動で入りません。候補への追加は、チャットに共有した後に行えます。共有後、チャットで相談して決めましょう。
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button

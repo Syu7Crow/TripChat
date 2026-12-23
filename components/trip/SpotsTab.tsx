@@ -1,5 +1,7 @@
 "use client";
 
+import { useSwipeToClose } from "@/lib/useSwipeToClose";
+import SheetHandle from "./SheetHandle";
 import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -189,6 +191,8 @@ function SpotFormModal({
   const [formError, setFormError] = useState<string | null>(null);
 
   // Escapeで閉じる + 表示中は背景のスクロールを止める
+const sheetRef = useSwipeToClose(onClose);
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
@@ -247,7 +251,8 @@ function SpotFormModal({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-bar/60 backdrop-blur-xs"
     >
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-5 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:p-6 shadow-2xl">
+      <div ref={sheetRef} className="relative z-10 w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border border-paper-line bg-paper px-5 pt-0 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] sm:p-6 shadow-2xl">
+        <SheetHandle />
         <div className="flex items-center justify-between border-b border-paper-line pb-3">
           <h2 className="font-display text-lg font-bold text-ink">
             {mode === "add" ? "候補スポットを追加" : "候補スポットを編集"}
