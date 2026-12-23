@@ -36,7 +36,7 @@ export default function LoginScreen() {
         <div className="mx-auto max-w-md">
           <h1 className="font-display text-3xl sm:text-4xl text-amber font-bold tracking-tight">Tripchat</h1>
           <p className="mt-1 text-xs sm:text-sm text-on-bar/85">
-            みんなの「行きたい」を、納得できる旅行計画に。
+            みんなの「行きたい」を、納得できる国内旅行計画に。
           </p>
         </div>
       </header>

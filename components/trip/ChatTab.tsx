@@ -4,7 +4,6 @@ import Icon from "@/components/ui/Icon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useSupabaseUser } from "@/lib/supabase/useUser";
-import { geocodeAddress } from "@/lib/geocode";
 import type { TimelineItem, TripInfo } from "@/lib/trip-utils";
 import Avatar from "./Avatar";
 import ChatAttachments from "./ChatAttachments";
@@ -25,7 +24,9 @@ import {
   type ChatAttachment,
 } from "@/lib/chat-media";
 import AiConsultScreen from "./AiConsultScreen";
-import { sanitizeSuggestedItems, type AiPayload, type AiSuggestedItem } from "@/lib/ai-chat";
+import PlaceCheckInfo, { SkippedNotice } from "./PlaceCheckInfo";
+import { isDuplicate } from "@/lib/place-verify";
+import { canRegister, sanitizeSuggestedItems, webSearchUrl, type AiPayload, type AiSuggestedItem } from "@/lib/ai-chat";
 
 type Message = {
   id: string;
@@ -173,14 +174,14 @@ export default function ChatTab({
   tripId,
   members,
   trip,
-  timelineItems = [],
-  onTimelineUpdated,
+  onSpotsUpdated,
 }: {
   tripId: string;
   members: Member[];
   trip?: TripInfo | null;
   timelineItems?: TimelineItem[];
   onTimelineUpdated?: () => void;
+  onSpotsUpdated?: () => Promise<void>;
 }) {
   const supabase = createClient();
   const { userId } = useSupabaseUser();
@@ -192,7 +193,7 @@ export default function ChatTab({
   const [aiThinking, setAiThinking] = useState(false);
   const [showAiMenu, setShowAiMenu] = useState(false);
   const [showAiScreen, setShowAiScreen] = useState(false);
-  const [appliedItemIds, setAppliedItemIds] = useState<Record<string, boolean>>({});
+  const [applyNotice, setApplyNotice] = useState<{ id: string; text: string } | null>(null);
   const [applyingPlanId, setApplyingPlanId] = useState<string | null>(null);
   // AIの呼び出しやタイムライン反映に失敗したときの理由。retryQuery があれば「もう一度」で再試行できる
   const [aiError, setAiError] = useState<{ message: string; retryQuery?: string; retryReplyTo?: string } | null>(null);
@@ -581,6 +582,11 @@ export default function ChatTab({
     return members.find((m) => m.user_id === id)?.display_name ?? "元メンバー";
   }
 
+  /** 自分が投稿した行を、リアルタイム通知を待たずに表示する(後から通知が来てもIDで重複を防ぐ) */
+  function appendMessage(row: Message) {
+    setMessages((prev) => (prev.some((m) => m.id === row.id) ? prev : [...prev, row]));
+  }
+
   // AIに相談して返答を受け取る。旅行情報・共有設定はサーバー側で取得・判定する。
   /** AIに質問して回答を受け取る(チャットへの保存はしない)。失敗したら Error を投げる */
   async function requestAiAnswer(userQuery: string): Promise<AiPayload> {
@@ -607,14 +613,15 @@ export default function ChatTab({
 
   /** AIの回答をチャットに保存して、グループ全員に共有する */
   async function postAiPayload(payload: AiPayload, replyTo?: string) {
-    const { error: insertError } = await supabase.from("trip_messages").insert({
+    const { data, error: insertError } = await supabase.from("trip_messages").insert({
       trip_id: tripId,
       user_id: userId,
       body: serializeAiBody(replyTo ? { ...payload, replyTo } : payload),
-    });
-    if (insertError) {
+    }).select("id, trip_id, user_id, body, created_at").single();
+    if (insertError || !data) {
       throw new Error("AIの返答をチャットに保存できませんでした。もう一度お試しください。");
     }
+    appendMessage(data as Message);
   }
 
   async function callAiAssistant(userQuery: string, questionMessageId?: string) {
@@ -754,9 +761,10 @@ export default function ChatTab({
         user_id: userId,
         body,
       })
-      .select("id")
+      .select("id, trip_id, user_id, body, created_at")
       .single();
     setSending(false);
+    if (posted) appendMessage(posted as Message);
 
     if (error || !posted) {
       setText(body); // 送れなかった内容は消さずに戻す
@@ -795,79 +803,52 @@ export default function ChatTab({
         user_id: userId,
         body: promptText,
       })
-      .select("id")
+      .select("id, trip_id, user_id, body, created_at")
       .single();
     setSending(false);
+    if (posted) appendMessage(posted as Message);
 
     // AIを即時呼び出し
     await callAiAssistant(promptText, posted?.id);
   }
 
-  // すでにタイムラインにある予定か(同じ日・同じタイトル)。二重に追加しないための判定
-  const planKey = (day: number, title: string) => `${day || 1}|${title.trim()}`;
-  const isPlanApplied = (items: AiSuggestedItem[]) =>
-    items.length > 0 &&
-    items.every((item) =>
-      timelineItems.some((t) => planKey(t.day_number, t.title) === planKey(item.day_number, item.title))
-    );
-
-  // AIが提案したスケジュールをタイムラインに一括反映
+  // 確認できた場所だけを「候補スポット」に登録する(確定予定には入れない)
   async function handleApplySuggestedItems(messageId: string, items: AiSuggestedItem[]) {
-    if (items.length === 0) return;
     setApplyingPlanId(messageId);
     setAiError(null);
-
+    setApplyNotice(null);
+    let added = 0;
+    let skipped = 0;
     try {
-      const existing = new Set(timelineItems.map((t) => planKey(t.day_number, t.title)));
-      // 日ごとの「次に使う並び順」。同じ日に何件も足しても、順番が重ならないようにする
-      const nextPosition = new Map<number, number>();
-
-      for (const item of items) {
-        const day = item.day_number || 1;
-        if (existing.has(planKey(day, item.title))) continue; // 追加済みの予定は飛ばす
-        existing.add(planKey(day, item.title));
-
-        // 場所から緯度経度を検索
-        let lat: number | null = null;
-        let lng: number | null = null;
-        try {
-          const geo = await geocodeAddress(item.title);
-          if (geo) {
-            lat = geo.lat;
-            lng = geo.lng;
-          }
-        } catch {
-          // ジオコーディング失敗時は位置なしで追加
+      const { data, error } = await supabase.from("spots").select("title,lat,lng,memo").eq("trip_id", tripId);
+      const { data: auth } = await supabase.auth.getUser();
+      if (error || !auth.user) throw error ?? new Error("not signed in");
+      const known = [...(data ?? [])];
+      for (const { title, check, category } of items) {
+        if (!canRegister(check) || check?.lat == null || check.lng == null) continue;
+        const here = { lat: check.lat, lng: check.lng };
+        const osmTag = check.osmId ? `OSM:${check.osmId}` : "";
+        const sameOsm = !!osmTag && known.some((s) => s.memo?.split(" / ").includes(osmTag));
+        if (sameOsm || isDuplicate(known, title, here)) {
+          skipped++;
+          continue;
         }
-
-        const basePosition =
-          nextPosition.get(day) ??
-          timelineItems.filter((t) => t.day_number === day).reduce((max, t) => Math.max(max, t.position), 0);
-        nextPosition.set(day, basePosition + 1000);
-
-        const { error } = await supabase.from("timeline_items").insert({
-          trip_id: tripId,
-          day_number: day,
-          position: basePosition + 1000,
-          title: item.title,
-          start_time: item.start_time || null,
-          end_time: item.end_time || null,
-          note: item.note || "AIによる提案プラン",
-          lat,
-          lng,
+        const { error: insertError } = await supabase.from("spots").insert({
+          trip_id: tripId, title, category: category ?? "other", url: check.website ?? webSearchUrl(title, check.address ?? check.areaLabel),
+          memo: [check.categoryLabel && `種類: ${check.categoryLabel}`, check.address, ...check.reasons, osmTag].filter(Boolean).join(" / "),
+          ...here, status: "candidate", added_by: auth.user.id,
         });
-        if (error) throw error;
+        if (insertError) throw insertError;
+        known.push({ title, ...here, memo: osmTag });
+        added++;
       }
-
-      setAppliedItemIds((prev) => ({ ...prev, [messageId]: true }));
-      onTimelineUpdated?.();
+      setApplyNotice({ id: messageId, text: `${added}件を候補に追加しました${skipped ? `(${skipped}件は登録済み)` : ""}` });
     } catch (err) {
       console.error(err);
-      setAiError({
-        message:
-          "タイムラインへの反映に失敗しました。一部だけ追加されている場合があります。タイムラインを確認してから、もう一度お試しください。",
-      });
+      const detail = (err as { message?: string })?.message;
+      setAiError({ message: `候補への登録に失敗しました。${detail ? `(${detail})` : ""}` });
     } finally {
+      if (added) await onSpotsUpdated?.();
       setApplyingPlanId(null);
     }
   }
@@ -946,7 +927,6 @@ export default function ChatTab({
 
           // AIメッセージのレンダリング
           if (aiPayload) {
-            const isApplied = appliedItemIds[m.id] || isPlanApplied(aiPayload.suggestedItems ?? []);
             const isApplying = applyingPlanId === m.id;
             const outdated = aiPayload.outdated === true;
             // 答えている質問が画面にあれば、冒頭を引用して「どの質問への回答か」を分かるようにする
@@ -977,6 +957,7 @@ export default function ChatTab({
                   {aiPayload.suggestedItems && aiPayload.suggestedItems.length > 0 && (
                     <div className="mt-3 rounded-xl border border-teal/20 bg-white/90 p-2.5 sm:p-3">
                       <p className="text-xs font-semibold text-teal-dark">提案されたスケジュール案（詳細）</p>
+                      <SkippedNotice items={aiPayload.suggestedItems} />
                       <ul className="mt-2 space-y-2 text-xs">
                         {aiPayload.suggestedItems.map((item, idx) => (
                           <li
@@ -991,6 +972,13 @@ export default function ChatTab({
                                 {item.title}
                               </span>
                             </div>
+                            <PlaceCheckInfo check={item.check} name={item.title} />
+                            {canRegister(item.check) && !outdated && (
+                              <button type="button" disabled={isApplying} onClick={() => handleApplySuggestedItems(m.id, [item])}
+                                className="mt-1 min-h-11 rounded-lg border border-teal px-3 text-xs font-bold text-teal disabled:opacity-50 cursor-pointer">
+                                この場所を候補に追加
+                              </button>
+                            )}
                             {item.note && (
                               <p className="mt-1.5 text-[11px] text-ink-text/80 leading-relaxed bg-white/80 rounded p-1.5 border border-teal/10">
                                 メモ: {item.note}
@@ -1000,24 +988,23 @@ export default function ChatTab({
                         ))}
                       </ul>
 
+                      {applyNotice?.id === m.id && <p role="status" className="mt-2 text-xs font-bold text-teal-dark">{applyNotice.text}</p>}
                       <div className="mt-3 pt-2 border-t border-paper-line/50 flex justify-end">
                         <button
                           type="button"
                           onClick={() => handleApplySuggestedItems(m.id, aiPayload.suggestedItems!)}
-                          disabled={isApplied || isApplying || outdated}
+                          disabled={isApplying || outdated || !aiPayload.suggestedItems.some((i) => canRegister(i.check))}
                           className={`w-full sm:w-auto rounded-lg px-3 py-2 text-xs font-medium transition text-center ${
-                            isApplied
-                              ? "bg-teal/10 text-teal cursor-default"
-                              : "bg-teal text-on-teal hover:opacity-90 cursor-pointer shadow-xs active:scale-95"
+                            "bg-teal disabled:opacity-50 text-on-teal hover:opacity-90 cursor-pointer shadow-xs active:scale-95"
                           }`}
                         >
                           {isApplying
-                            ? "反映中…"
+                            ? "登録中…"
                             : outdated
-                            ? "編集前の回答のため反映できません"
-                            : isApplied
-                            ? "タイムラインに反映済み"
-                            : "このプランをタイムラインに反映"}
+                            ? "編集前の回答のため登録できません"
+                            : !aiPayload.suggestedItems.some((i) => canRegister(i.check))
+                            ? "追加できる場所がありません"
+                            : "確認できた場所をまとめて追加"}
                         </button>
                       </div>
                     </div>

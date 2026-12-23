@@ -1,6 +1,6 @@
 "use client";
 
-import Icon from "@/components/ui/Icon";
+import Icon, { type IconName } from "@/components/ui/Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -48,34 +48,22 @@ import TravelModeModal from "./TravelModeModal";
 import WeatherBar from "./WeatherBar";
 
 function TravelModeIcon({ mode, className = "h-4 w-4" }: { mode: TravelMode; className?: string }) {
-  switch (mode) {
-    case "walking":
-      return <span className="text-base leading-none">👣</span>;
-    case "transit":
-      return (
-        <svg className={`${className} text-teal`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M8 3h8a2 2 0 012 2v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2zM8 7h8M8 11h8M9 18l-2 3M15 18l2 3" />
-        </svg>
-      );
-    case "bus":
-      return <span className="text-base leading-none">🚌</span>;
-    case "taxi":
-      return <span className="text-base leading-none">🚕</span>;
-    case "car":
-    case "driving":
-    case "rental":
-      return <span className="text-base leading-none">🚗</span>;
-    case "airplane":
-      return <span className="text-base leading-none">✈️</span>;
-    case "ferry":
-      return <span className="text-base leading-none">⛴️</span>;
-    default:
-      return (
-        <svg className={`${className} text-teal`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M8 3h8a2 2 0 012 2v11a2 2 0 01-2 2H8a2 2 0 01-2-2V5a2 2 0 012-2zM8 7h8M8 11h8M9 18l-2 3M15 18l2 3" />
-        </svg>
-      );
-  }
+  // 絵文字(端末ごとに見た目が違う)をやめ、画面全体と同じ線画アイコン(components/ui/Icon)に統一する。色は親の文字色に従う
+  const name: IconName =
+    mode === "walking"
+      ? "walk"
+      : mode === "bus"
+      ? "bus"
+      : mode === "taxi"
+      ? "taxi"
+      : mode === "car" || mode === "driving" || mode === "rental"
+      ? "car"
+      : mode === "airplane"
+      ? "plane"
+      : mode === "ferry"
+      ? "ferry"
+      : "train";
+  return <Icon name={name} className={className} />;
 }
 
 function getModeLabel(mode: TravelMode): string {
@@ -141,10 +129,10 @@ function TravelSegmentCard({
             {getModeLabel(mode)}・約{estimate ? estimate.fareYen.toLocaleString() : "0"}円
           </p>
           <span
-            className={`rounded-full px-2 py-0.5 text-[11px] font-bold border ${
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
               isCustom
-                ? "bg-amber-50 border-amber-200 text-amber-800"
-                : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                ? "bg-amber-50 text-amber-800"
+                : "bg-emerald-50 text-emerald-700"
             }`}
           >
             {isCustom
@@ -157,7 +145,7 @@ function TravelSegmentCard({
       </div>
 
       {/* 下部: 経路を確認・変更 › */}
-      <div className="mt-2.5 pt-2 border-t border-paper-line/40">
+      <div className="mt-1.5">
         <button
           type="button"
           onClick={onClickChange}
@@ -954,7 +942,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               <Icon name="pencil" className="h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" />
             </button>
             {trip.region && (
-              <p className="truncate text-[11px] leading-tight opacity-75 sm:text-xs">📍 {trip.region}</p>
+              <p className="truncate text-[11px] leading-tight opacity-75 sm:text-xs"><Icon name="pin" className="mr-0.5 inline h-3 w-3 align-[-1px]" />{trip.region}</p>
             )}
           </div>
         </div>
@@ -1195,6 +1183,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
               trip={trip}
               timelineItems={items}
               onTimelineUpdated={reloadItems}
+              onSpotsUpdated={refetchSpots}
             />
           </div>
         )}
@@ -1450,7 +1439,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                       <div
                         className={`w-full flex items-start gap-3 rounded-2xl border bg-white p-3.5 sm:p-4 transition cursor-pointer shadow-2xs hover:shadow-xs active:scale-[0.99] ${
                           isSelected
-                            ? "border-teal ring-2 ring-teal/30 bg-teal/5"
+                            ? "border-teal bg-teal/5"
                             : "border-paper-line/80 hover:border-paper-line"
                         }`}
                         onClick={() => {
@@ -1549,7 +1538,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                               className="flex h-5 w-6 items-center justify-center rounded text-xs text-ink-text/50 hover:bg-paper-line/50 disabled:opacity-20 cursor-pointer"
                               aria-label="上へ"
                             >
-                              ▲
+                              <Icon name="chevronUp" className="h-3.5 w-3.5" />
                             </button>
                             <button
                               onClick={() => moveItem(item, "down")}
@@ -1557,7 +1546,7 @@ export default function TripScreen({ tripId }: { tripId: string }) {
                               className="flex h-5 w-6 items-center justify-center rounded text-xs text-ink-text/50 hover:bg-paper-line/50 disabled:opacity-20 cursor-pointer"
                               aria-label="下へ"
                             >
-                              ▼
+                              <Icon name="chevronDown" className="h-3.5 w-3.5" />
                             </button>
                           </div>
 

@@ -238,9 +238,36 @@ function SearchControlPanel({
   setSearching: (v: boolean) => void;
 }) {
   const map = useMap();
+  const panelRef = useRef<HTMLDivElement>(null);
   const [keyword, setKeyword] = useState("");
   const [activeCategory, setActiveCategory] = useState<PlaceCategory | null>(null);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
+
+  // パネル上のスワイプ・ドラッグ・ホイール操作を地図(Leaflet)に伝えない。
+  // Leafletは地図コンテナ全体でtouchstart/mousedownを受けてドラッグを始めるため、
+  // これが無いとカテゴリボタン行を横スクロールしたときに地図が動いてしまう。
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    L.DomEvent.disableClickPropagation(el);
+    L.DomEvent.disableScrollPropagation(el);
+  }, []);
+
+  // 検索結果が見やすいよう、結果の範囲まで地図を寄せる(他のピンに埋もれない)。
+  // 上部の検索バー・カテゴリボタンに隠れないよう、上側に余白を多めに取る。
+  function focusPlaces(places: DiscoveredPlace[]) {
+    if (places.length === 0) return;
+    if (places.length === 1) {
+      map.flyTo([places[0].lat, places[0].lng], 17, { duration: 0.6 });
+      return;
+    }
+    const bounds = L.latLngBounds(places.map((p) => [p.lat, p.lng] as [number, number]));
+    map.fitBounds(bounds, {
+      paddingTopLeft: [24, 140],
+      paddingBottomRight: [24, 56],
+      maxZoom: 17,
+    });
+  }
 
   // カテゴリーボタンをクリックした時
   async function handleCategorySelect(cat: PlaceCategory) {
@@ -259,10 +286,11 @@ function SearchControlPanel({
       const res = await searchNearbyPlaces(bounds, cat);
       if (res.error) {
         onResults([]);
-        setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
+        setSearchNotice(res.error === "AREA_TOO_WIDE" ? "範囲が広すぎます。地図を拡大してから検索してください" : "スポット情報の取得に失敗しました。時間をおいて再試行してください");
         return;
       }
       onResults(res.places);
+      focusPlaces(res.places);
       if (res.places.length === 0) {
         setSearchNotice("この範囲に該当するスポットは見つかりませんでした");
       }
@@ -294,10 +322,11 @@ function SearchControlPanel({
       const res = await searchPlacesByKeyword(bounds, keyword.trim());
       if (res.error) {
         onResults([]);
-        setSearchNotice("スポット情報の取得に失敗しました。時間をおいて再試行してください");
+        setSearchNotice(res.error === "AREA_TOO_WIDE" ? "範囲が広すぎます。地図を拡大してから検索してください" : "スポット情報の取得に失敗しました。時間をおいて再試行してください");
         return;
       }
       onResults(res.places);
+      focusPlaces(res.places);
       if (res.places.length === 0) {
         setSearchNotice(`「${keyword}」は見つかりませんでした`);
       }
@@ -318,6 +347,7 @@ function SearchControlPanel({
 
   return (
     <div
+      ref={panelRef}
       style={{ position: "absolute", top: 10, left: 10, right: 10, zIndex: 1000 }}
       className="pointer-events-none flex flex-col gap-1.5"
     >
@@ -356,7 +386,10 @@ function SearchControlPanel({
 
       {/* 2. クイックボタン行（検索欄とは別枠で、地図の横幅いっぱいに一列表示） */}
       <div className="pointer-events-auto relative w-full">
-        <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+        <div
+          style={{ touchAction: "pan-x" }}
+          className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+        >
           {PRESET_CATEGORIES.map((cat) => {
             const isSelected = activeCategory === cat.id;
             return (
@@ -535,6 +568,18 @@ export default function MapView({
                     <span>{place.categoryLabel || label}</span>
                   </div>
                   <p className="font-bold text-sm text-ink">{place.name}</p>
+                  {/* 公式サイト(OSMに登録があるときのみ)。無いときは店名でのWeb検索に回す */}
+                  <a
+                    href={
+                      place.website ??
+                      `https://www.google.com/search?q=${encodeURIComponent(place.name)}`
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-block text-xs font-medium text-teal! underline"
+                  >
+                    {place.website ? "公式サイトを開く ↗" : "Webで調べる ↗"}
+                  </a>
                   {onAddCandidateSpot && (
                     <button
                       type="button"

@@ -2,10 +2,13 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { extractAiPayload } from "@/lib/ai-chat";
+import { makePlan, PlaceSearchError, quickPlan, suggestFromSearch } from "@/lib/ai-places";
+import { createSearch } from "@/lib/place-verify";
+import { searchByTopic } from "@/lib/places";
 import { GeminiError, candidateModels, generateJson, type GeminiErrorCode } from "@/lib/gemini";
 import { DEFAULT_AI_PRIVACY_SETTINGS, type AiPrivacySettings } from "@/lib/ai-privacy";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type PrivacyRow = { share_timeline: boolean; share_chat: boolean; share_dates: boolean; mask_notes: boolean };
 
@@ -88,7 +91,7 @@ export async function POST(req: Request) {
       maskNotes: (privacyRow as PrivacyRow).mask_notes !== false,
     } : DEFAULT_AI_PRIVACY_SETTINGS;
 
-    const { data: trip, error: tripError } = await supabase.from("trips").select("start_date,end_date").eq("id", tripId).maybeSingle();
+    const { data: trip, error: tripError } = await supabase.from("trips").select("*").eq("id", tripId).maybeSingle();
     if (tripError || !trip) return errorResponse("FORBIDDEN");
 
     let timelineSummary = "（予定情報は共有されていません）";
@@ -140,31 +143,55 @@ export async function POST(req: Request) {
 
     const startDate = privacy.shareDates ? String(trip.start_date ?? "未定") : "非共有";
     const endDate = privacy.shareDates ? String(trip.end_date ?? "未定") : "非共有";
-    const prompt = `あなたは旅行計画アプリ「TripChat」の専属AIアシスタントです。旅行計画の相談に具体的で親しみやすいです・ます調で回答してください。
-
-【旅行日程】\n${startDate} 〜 ${endDate}
-【現在のタイムライン】\n${timelineSummary}
-【直近のグループチャット】\n${chatSummary}
-【ユーザーからの相談】\n${userMessage}
-
-回答ルール:
-- 旅行の文脈に沿って具体的な提案をしてください。
-- スポット提案がある場合は suggestedItems に格納し、不要なら空配列にしてください。
-- day_number は1以上の整数、時刻は24時間表記HH:MMにしてください。
-- 必ず次のJSON形式のみで返してください: {"message":"回答本文","suggestedItems":[{"day_number":1,"title":"スポット名","start_time":"14:00","end_time":"16:00","note":"見どころや所要時間、予算など"}]}`;
-
-    const { text: rawText } = await generateJson(prompt, {
+    // どの処理が遅いかをサーバーのログで確認できるようにする(内容は記録しない)
+    const timed = async <T>(label: string, run: () => Promise<T>): Promise<T> => {
+      const startedAt = Date.now();
+      try {
+        return await run();
+      } finally {
+        console.log(`[ai/chat] ${label} ${Date.now() - startedAt}ms`);
+      }
+    };
+    const generate = (prompt: string) => timed("gemini", async () => (await generateJson(prompt, {
       apiKey,
       models: candidateModels(process.env.GEMINI_MODEL),
       onLog: (message) => console.error("[ai/chat]", message),
-    });
-    const result = extractAiPayload(rawText);
+    })).text);
+
+    const plan = quickPlan(userMessage) ?? await makePlan(userMessage, chatSummary, generate);
+    if (!plan) return errorResponse("EMPTY");
+
+    const context = `【旅行日程】${startDate} 〜 ${endDate}\n【現在のタイムライン】\n${timelineSummary}\n【直近のグループチャット】\n${chatSummary}`;
+
+    // 施設の提案は、必ず検索結果から行う
+    if (plan.search) {
+      return NextResponse.json(await suggestFromSearch(
+        { plan, message: userMessage, context, tripRegion: String(trip.region ?? "").trim(), startDate: trip.start_date ?? null },
+        {
+          generate,
+          searchArea: createSearch(Date.now() + 9000),
+          searchPlaces: (bounds, topic) => timed(`places:${topic}`, () => searchByTopic(bounds, topic, 8000)),
+        }
+      ));
+    }
+
+    const result = extractAiPayload(await generate(`あなたは旅行計画アプリ「TripChat」の専属AIアシスタントです。旅行計画の相談に親しみやすいです・ます調で回答してください。
+${context}
+【ユーザーからの相談】
+${userMessage}
+
+回答ルール:
+- 具体的な店舗名・施設名・住所は挙げないでください。施設を知りたい場合は「〇〇市でカフェを探して」のように相談するよう案内してください。
+- 次のJSON形式のみで返してください: {"message":"回答本文"}`));
     if (!result.message) return errorResponse("EMPTY");
-    return NextResponse.json({ message: result.message, suggestedItems: result.suggestedItems });
+    return NextResponse.json({ message: result.message, suggestedItems: [] });
   } catch (error) {
     if (error instanceof GeminiError) {
       console.error("[ai/chat]", error.code);
       return errorResponse(error.code);
+    }
+    if (error instanceof PlaceSearchError) {
+      return NextResponse.json({ error: error.message, code: "SEARCH_FAILED" }, { status: 503 });
     }
     console.error("[ai/chat] unexpected error", error instanceof Error ? error.name : "unknown");
     return errorResponse("UPSTREAM");
